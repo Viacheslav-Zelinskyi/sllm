@@ -1,0 +1,20 @@
+{
+    "Configuration": {
+        "Name": "vLLM",
+        "Type": "OpenAICompatible",
+        "BaseUrl": "http://127.0.0.1:8000/v1/",
+        "Enabled": true,
+        "Models": {}
+    },
+    "Setup": {
+        "EditableFields": [
+            "Name",
+            "BaseUrl",
+            "Models"
+        ],
+        "Authentication": {
+            "Type": "ApiKey",
+            "Required": false
+        }
+    }
+}

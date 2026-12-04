@@ -1,0 +1,45 @@
+{
+    "Configuration": {
+        "Name": "Google Gemini",
+        "Type": "Gemini",
+        "BaseUrl": "https://generativelanguage.googleapis.com/v1beta/",
+        "Enabled": true,
+        "Models": {
+            "gemini-4-hydrogen": {
+                "Name": "Gemini 4 Hydrogen",
+                "ContextWindow": null,
+                "MaxOutputTokens": null,
+                "Capabilities": {
+                    "Streaming": true,
+                    "Tools": true,
+                    "Vision": true,
+                    "Thinking": true,
+                    "StructuredOutput": true
+                },
+                "SupportedEfforts": [],
+                "DefaultEffort": null
+            },
+            "gemini-3.5-flash-lite": {
+                "Name": "Gemini 3.5 Flash Lite",
+                "ContextWindow": null,
+                "MaxOutputTokens": null,
+                "Capabilities": {
+                    "Streaming": true,
+                    "Tools": true,
+                    "Vision": true,
+                    "Thinking": true,
+                    "StructuredOutput": true
+                },
+                "SupportedEfforts": [],
+                "DefaultEffort": null
+            }
+        }
+    },
+    "Setup": {
+        "EditableFields": [],
+        "Authentication": {
+            "Type": "ApiKey",
+            "Required": true
+        }
+    }
+}

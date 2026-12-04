@@ -25,6 +25,10 @@ public static class CliServiceExtensions
         services.AddSingleton<ICliCommand, RenameSessionCommand>();
         services.AddSingleton<ICliCommand, DeleteSessionCommand>();
         services.AddSingleton<ICliCommand, ClearCommand>();
+        services.AddSingleton<ICliCommand, ProviderCommand>();
+        services.AddSingleton<ICliCommand, ProvidersCommand>();
+        services.AddSingleton<ICliCommand, ModelCommand>();
+        services.AddSingleton<ICliCommand, ModelsCommand>();
 
         return services;
     }

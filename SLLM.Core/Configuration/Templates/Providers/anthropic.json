@@ -1,0 +1,16 @@
+{
+    "Configuration": {
+        "Name": "Anthropic",
+        "Type": "Anthropic",
+        "BaseUrl": "https://api.anthropic.com/v1/",
+        "Enabled": true,
+        "Models": {}
+    },
+    "Setup": {
+        "EditableFields": [],
+        "Authentication": {
+            "Type": "ApiKey",
+            "Required": true
+        }
+    }
+}

@@ -1,0 +1,16 @@
+{
+    "Configuration": {
+        "Name": "Groq",
+        "Type": "OpenAICompatible",
+        "BaseUrl": "https://api.groq.com/openai/v1/",
+        "Enabled": true,
+        "Models": {}
+    },
+    "Setup": {
+        "EditableFields": [],
+        "Authentication": {
+            "Type": "ApiKey",
+            "Required": true
+        }
+    }
+}

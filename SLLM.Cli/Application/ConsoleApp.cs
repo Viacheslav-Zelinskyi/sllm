@@ -12,19 +12,22 @@ public class ConsoleApp
     private readonly SessionManager _sessionManager;
     private readonly CommandRouter _commandRouter;
     private readonly CliState _state;
+    private readonly ModelManager _modelManager;
 
     public ConsoleApp(
         ChatService chatService,
         ConsoleRenderer consoleRenderer,
         SessionManager sessionManager,
         CommandRouter commandRouter,
-        CliState state)
+        CliState state,
+        ModelManager modelManager)
     {
         _chatService = chatService;
         _consoleRenderer = consoleRenderer;
         _sessionManager = sessionManager;
         _commandRouter = commandRouter;
         _state = state;
+        _modelManager = modelManager;
     }
 
     public async Task RunAsync()
@@ -51,6 +54,14 @@ public class ConsoleApp
 
             if (await _commandRouter.TryExecuteAsync(prompt))
             {
+                continue;
+            }
+
+            if (_modelManager.ActiveClient == null)
+            {
+                _consoleRenderer.WriteWarning(
+                    "No active model. Use /models and /model.");
+
                 continue;
             }
 

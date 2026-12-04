@@ -6,12 +6,12 @@ namespace SLLM.Core.Services;
 
 public class ChatService
 {
-    private readonly ILlmClient _llmClient;
+    private readonly ModelManager _modelManager;
     private readonly SessionManager _sessionManager;
 
-    public ChatService(ILlmClient llmClient, SessionManager sessionManager)
+    public ChatService(ModelManager modelManager, SessionManager sessionManager)
     {
-        _llmClient = llmClient;
+        _modelManager = modelManager;
         _sessionManager = sessionManager;
     }
 
@@ -20,6 +20,10 @@ public class ChatService
         [EnumeratorCancellation]
         CancellationToken cancellationToken = default)
     {
+        var client = _modelManager.ActiveClient
+            ?? throw new InvalidOperationException(
+                "No active model selected.");
+
         _sessionManager.AddMessage(
             sessionId,
             Models.MessageRole.User,
@@ -33,7 +37,7 @@ public class ChatService
 
         try
         {
-            await foreach (var chunk in _llmClient
+            await foreach (var chunk in client
                 .GetAnswerAsync(messages, cancellationToken))
             {
                 answer.Append(chunk);

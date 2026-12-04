@@ -1,0 +1,16 @@
+{
+    "Configuration": {
+        "Name": "DeepSeek",
+        "Type": "OpenAICompatible",
+        "BaseUrl": "https://api.deepseek.com/v1/",
+        "Enabled": true,
+        "Models": {}
+    },
+    "Setup": {
+        "EditableFields": [],
+        "Authentication": {
+            "Type": "ApiKey",
+            "Required": true
+        }
+    }
+}

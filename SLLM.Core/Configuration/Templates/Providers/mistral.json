@@ -1,0 +1,16 @@
+{
+    "Configuration": {
+        "Name": "Mistral AI",
+        "Type": "OpenAICompatible",
+        "BaseUrl": "https://api.mistral.ai/v1/",
+        "Enabled": true,
+        "Models": {}
+    },
+    "Setup": {
+        "EditableFields": [],
+        "Authentication": {
+            "Type": "ApiKey",
+            "Required": true
+        }
+    }
+}

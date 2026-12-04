@@ -1,4 +1,5 @@
-﻿using SLLM.Core.Configuration;
+﻿using Microsoft.Extensions.Options;
+using SLLM.Core.Configuration;
 using SLLM.Core.Interfaces;
 using SLLM.Core.Models;
 using SLLM.Core.Models.Gemini;
@@ -13,7 +14,9 @@ namespace SLLM.Core.Clients;
 public class GeminiClient : ILlmClient
 {
     private readonly HttpClient _httpClient;
-    private readonly GeminiOptions _options;
+    private readonly ProviderOptions _options;
+    private readonly string _modelId;
+    private readonly string _apiKey;
 
     private static readonly JsonSerializerOptions JsonOptions =
         new(JsonSerializerDefaults.Web)
@@ -23,11 +26,15 @@ public class GeminiClient : ILlmClient
         };
 
     public GeminiClient(
-        HttpClient httpClient,
-        GeminiOptions options)
+    HttpClient httpClient,
+    ProviderOptions options,
+    string modelId,
+    string apiKey)
     {
         _httpClient = httpClient;
         _options = options;
+        _modelId = modelId;
+        _apiKey = apiKey;
     }
 
     public async IAsyncEnumerable<string> GetAnswerAsync(
@@ -43,7 +50,7 @@ public class GeminiClient : ILlmClient
         var body = BuildRequest(messages);
 
         string url =
-            $"{_options.BaseUrl}models/{_options.Model}" +
+            $"{_options.BaseUrl}models/{_modelId}" +
             ":streamGenerateContent?alt=sse";
 
         using var request = new HttpRequestMessage(
@@ -52,7 +59,7 @@ public class GeminiClient : ILlmClient
 
         request.Headers.Add(
             "x-goog-api-key",
-            _options.ApiKey);
+            _apiKey);
 
         request.Content = JsonContent.Create(
             body,

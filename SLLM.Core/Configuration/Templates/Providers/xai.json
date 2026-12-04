@@ -1,0 +1,16 @@
+{
+    "Configuration": {
+        "Name": "xAI",
+        "Type": "OpenAICompatible",
+        "BaseUrl": "https://api.x.ai/v1/",
+        "Enabled": true,
+        "Models": {}
+    },
+    "Setup": {
+        "EditableFields": [],
+        "Authentication": {
+            "Type": "ApiKey",
+            "Required": true
+        }
+    }
+}

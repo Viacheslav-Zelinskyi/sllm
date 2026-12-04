@@ -1,0 +1,20 @@
+{
+    "Configuration": {
+        "Name": "llama.cpp",
+        "Type": "OpenAICompatible",
+        "BaseUrl": "http://127.0.0.1:8080/v1/",
+        "Enabled": true,
+        "Models": {}
+    },
+    "Setup": {
+        "EditableFields": [
+            "Name",
+            "BaseUrl",
+            "Models"
+        ],
+        "Authentication": {
+            "Type": "ApiKey",
+            "Required": false
+        }
+    }
+}

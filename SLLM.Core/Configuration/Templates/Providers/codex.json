@@ -1,0 +1,16 @@
+{
+    "Configuration": {
+        "Name": "OpenAI Codex",
+        "Type": "Codex",
+        "BaseUrl": "",
+        "Enabled": true,
+        "Models": {}
+    },
+    "Setup": {
+        "EditableFields": [],
+        "Authentication": {
+            "Type": "OAuth",
+            "Required": true
+        }
+    }
+}

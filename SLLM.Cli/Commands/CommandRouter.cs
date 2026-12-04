@@ -41,7 +41,19 @@ public class CommandRouter
 
         var args = parts.Skip(1).ToArray();
 
-        await command.ExecuteAsync(args);
+        try
+        {
+            await command.ExecuteAsync(args);
+        }
+        catch (Exception ex) when (
+            ex is InvalidOperationException
+            or KeyNotFoundException
+            or ArgumentException
+            or NotSupportedException
+            or IOException)
+        {
+            _renderer.WriteError(ex.Message);
+        }
 
         return true;
     }
