@@ -20,7 +20,22 @@ public static class CoreServiceExtensions
 
         services.AddSingleton<HttpClient>();
 
-        services.AddSingleton<ICredentialStore, MemoryCredentialStore>();
+        if (OperatingSystem.IsWindows())
+        {
+            services.AddSingleton<
+                ICredentialStore,
+                WindowsCredentialStore>();
+        }
+        else if (OperatingSystem.IsLinux())
+        {
+            services.AddSingleton<ICredentialStore, LinuxCredentialStore>();
+        }
+        else
+        {
+            services.AddSingleton<
+                ICredentialStore,
+                MemoryCredentialStore>();
+        }
 
         services.AddSingleton<ProviderManager>();
         services.AddSingleton<ModelManager>();

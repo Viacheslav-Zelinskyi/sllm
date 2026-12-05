@@ -218,7 +218,7 @@ Persistent operating system-backed credential storage is planned.
 - [x] Provider templates
 - [x] Dynamic provider management
 - [x] Dynamic model selection
-- [ ] Persistent secure credential storage
+- [x] Persistent secure credential storage
 - [ ] Persistent application settings
 - [ ] Provider error handling and retry policies
 - [ ] Automated tests
