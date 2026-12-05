@@ -219,7 +219,7 @@ Persistent operating system-backed credential storage is planned.
 - [x] Dynamic provider management
 - [x] Dynamic model selection
 - [x] Persistent secure credential storage
-- [ ] Persistent application settings
+- [x] Persistent application settings
 - [ ] Provider error handling and retry policies
 - [ ] Automated tests
 
@@ -253,7 +253,7 @@ Persistent operating system-backed credential storage is planned.
 
 ## Project Status
 
-**Early development — v0.2.0**
+**Early development — v0.2.1**
 
 SLLM currently provides a working persistent conversational interface, dynamic provider configuration, and model selection through the Gemini API.
 

@@ -1,29 +1,31 @@
 ﻿using SLLM.Core.Configuration;
+using SLLM.Core.Storage;
 
 namespace SLLM.Core.Services;
 
 public class ProviderManager
 {
-    private readonly ProviderConfigurationStore _providerConfigurationStore;
-    private readonly ProviderTemplateService _providerTemplateService;
+    private readonly JsonFileStore<ProvidersOptions> _store;
+    private readonly ProviderTemplateService _templateService;
 
-    public ProviderManager(ProviderConfigurationStore providerConfigurationStore,
-        ProviderTemplateService providerTemplateService)
+    public ProviderManager(
+        JsonFileStore<ProvidersOptions> store,
+        ProviderTemplateService templateService)
     {
-        _providerConfigurationStore = providerConfigurationStore;
-        _providerTemplateService = providerTemplateService;
+        _store = store;
+        _templateService = templateService;
     }
 
     public IReadOnlyDictionary<string, ProviderOptions> GetProviders()
     {
-        var providers = _providerConfigurationStore.Load();
+        var providers = _store.Load();
 
         return providers.Providers;
     }
 
     public ProviderOptions? GetProvider(string providerId)
     {
-        var providers = _providerConfigurationStore.Load();
+        var providers = _store.Load();
         providers.Providers.TryGetValue(providerId, out var provider);
 
 
@@ -35,30 +37,30 @@ public class ProviderManager
         string templateId,
         ProviderOptions? options = null)
     {
-        var providers = _providerConfigurationStore.Load();
+        var providers = _store.Load();
 
-        var provider = options ?? _providerTemplateService
+        var provider = options ?? _templateService
             .GetTemplate(templateId).Configuration;
 
         provider.TemplateId = templateId;
 
         providers.Providers.Add(providerId, provider);
 
-        _providerConfigurationStore.Save(providers);
+        _store.Save(providers);
 
         return provider;
     }
 
     public bool RemoveProvider(string providerId)
     {
-        var providers = _providerConfigurationStore.Load();
+        var providers = _store.Load();
 
         if (!providers.Providers.Remove(providerId))
         {
             return false;
         }
 
-        _providerConfigurationStore.Save(providers);
+        _store.Save(providers);
 
         return true;
     }
@@ -67,7 +69,7 @@ public class ProviderManager
         string providerId,
         ProviderOptions options)
     {
-        var providers = _providerConfigurationStore.Load();
+        var providers = _store.Load();
 
         if (!providers.Providers.ContainsKey(providerId))
         {
@@ -77,6 +79,6 @@ public class ProviderManager
 
         providers.Providers[providerId] = options;
 
-        _providerConfigurationStore.Save(providers);
+        _store.Save(providers);
     }
 }

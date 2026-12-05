@@ -1,5 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using SLLM.Core.Configuration;
 using SLLM.Core.Factories;
 using SLLM.Core.Interfaces;
 using SLLM.Core.Services;
@@ -43,7 +44,13 @@ public static class CoreServiceExtensions
         services.AddSingleton<ChatService>();
         services.AddSingleton<SessionManager>();
         services.AddSingleton<ProviderTemplateService>();
-        services.AddSingleton<ProviderConfigurationStore>();
+
+        services.AddSingleton(
+            new JsonFileStore<ProvidersOptions>(
+                SllmPaths.ProvidersFile));
+        services.AddSingleton(
+            new JsonFileStore<AppSettings>(
+                SllmPaths.SettingsFile));
 
         return services;
     }
@@ -51,6 +58,9 @@ public static class CoreServiceExtensions
     public static void InitializeCore(
         this IServiceProvider serviceProvider)
     {
+        serviceProvider
+            .GetRequiredService<ModelManager>()
+            .RestoreSelection();
         var factory = serviceProvider
             .GetRequiredService<IDbContextFactory<SllmDbContext>>();
 

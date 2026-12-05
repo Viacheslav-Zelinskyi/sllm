@@ -1,5 +1,4 @@
-﻿using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
+﻿using Microsoft.Extensions.DependencyInjection;
 using SLLM.Core.Configuration;
 using SLLM.Core.Storage;
 
@@ -12,42 +11,38 @@ public static class ConfigurationServiceExtensions
     {
         SllmPaths.Initialize();
 
-        EnsureProvidersFile();
+        EnsureConfigurationFile(SllmPaths.ProvidersFile);
+        EnsureConfigurationFile(SllmPaths.SettingsFile);
 
-        var configuration = new ConfigurationBuilder()
-            .SetBasePath(SllmPaths.DataDirectory)
-            .AddJsonFile(
-                "providers.json",
-                optional: false,
-                reloadOnChange: true)
-            .Build();
+        services.AddSingleton(
+            new JsonFileStore<ProvidersOptions>(
+                SllmPaths.ProvidersFile));
 
-        services.AddSingleton<IConfiguration>(configuration);
-        services.Configure<ProvidersOptions>(configuration);
+        services.AddSingleton(
+            new JsonFileStore<AppSettings>(
+                SllmPaths.SettingsFile));
 
         return services;
     }
 
-    private static void EnsureProvidersFile()
+    private static void EnsureConfigurationFile(string path)
     {
-        if (File.Exists(SllmPaths.ProvidersFile))
+        if (File.Exists(path))
         {
             return;
         }
+
+        string fileName = Path.GetFileName(path);
 
         var assembly =
             typeof(ConfigurationServiceExtensions).Assembly;
 
         using var resource = assembly.GetManifestResourceStream(
-            "SLLM.Core.Configuration.Defaults.providers.json");
+            $"SLLM.Core.Configuration.Defaults.{fileName}")
+            ?? throw new InvalidOperationException(
+                $"Default configuration '{fileName}' not found.");
 
-        if (resource == null)
-        {
-            throw new InvalidOperationException(
-                "Default providers configuration not found.");
-        }
-
-        using var file = File.Create(SllmPaths.ProvidersFile);
+        using var file = File.Create(path);
 
         resource.CopyTo(file);
     }

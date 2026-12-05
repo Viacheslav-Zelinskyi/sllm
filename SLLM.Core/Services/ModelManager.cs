@@ -1,5 +1,7 @@
-﻿using SLLM.Core.Factories;
+﻿using SLLM.Core.Configuration;
+using SLLM.Core.Factories;
 using SLLM.Core.Interfaces;
+using SLLM.Core.Storage;
 
 namespace SLLM.Core.Services;
 
@@ -8,6 +10,7 @@ public class ModelManager
     private readonly ProviderManager _providerManager;
     private readonly LlmClientFactory _clientFactory;
     private readonly ICredentialStore _credentialStore;
+    private readonly JsonFileStore<AppSettings> _settingsStore;
 
     public string? ActiveProviderId { get; private set; }
 
@@ -18,11 +21,30 @@ public class ModelManager
     public ModelManager(
         ProviderManager providerManager,
         LlmClientFactory clientFactory,
-        ICredentialStore credentialStore)
+        ICredentialStore credentialStore,
+        JsonFileStore<AppSettings> settingsStore
+        )
     {
         _providerManager = providerManager;
         _clientFactory = clientFactory;
         _credentialStore = credentialStore;
+        _settingsStore = settingsStore;
+    }
+
+    public bool RestoreSelection()
+    {
+        var selection = _settingsStore.Load().LastSelectedModel;
+
+        if (selection == null)
+        {
+            return false;
+        }
+
+        SelectModel(
+            selection.Value.ProviderId,
+            selection.Value.ModelId);
+
+        return true;
     }
 
     public void SelectModel(
@@ -55,6 +77,13 @@ public class ModelManager
         ActiveClient = client;
         ActiveProviderId = providerId;
         ActiveModelId = modelId;
+
+        var settings = _settingsStore.Load();
+
+        settings.LastSelectedModel =
+            new LastSelectedModelConfig(providerId, modelId);
+
+        _settingsStore.Save(settings);
     }
 
     public void ClearSelection()

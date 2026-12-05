@@ -1,12 +1,12 @@
-﻿using SLLM.Core.Configuration;
-using SLLM.Core.Storage;
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace SLLM.Core.Services;
+namespace SLLM.Core.Storage;
 
-public class ProviderConfigurationStore
+public class JsonFileStore<T> where T : class
 {
+    private readonly string _path;
+
     private static readonly JsonSerializerOptions JsonOptions =
         new()
         {
@@ -18,29 +18,33 @@ public class ProviderConfigurationStore
             }
         };
 
-    public ProvidersOptions Load()
+    public JsonFileStore(string path)
     {
-        using var stream = File.OpenRead(SllmPaths.ProvidersFile);
-
-        return JsonSerializer.Deserialize<ProvidersOptions>(
-            stream, JsonOptions)
-            ?? throw new InvalidOperationException(
-                "Invalid providers configuration.");
+        _path = path;
     }
 
-    public void Save(ProvidersOptions options)
+    public T Load()
     {
-        string tempPath = $"{SllmPaths.ProvidersFile}.{Guid.NewGuid():N}.tmp";
+        using var stream = File.OpenRead(_path);
+
+        return JsonSerializer.Deserialize<T>(stream, JsonOptions)
+            ?? throw new InvalidOperationException(
+                $"Invalid configuration: {_path}");
+    }
+
+    public void Save(T configuration)
+    {
+        string tempPath = $"{_path}.{Guid.NewGuid():N}.tmp";
 
         try
         {
             using (var stream = File.Create(tempPath))
             {
                 JsonSerializer.Serialize(
-                    stream, options, JsonOptions);
+                    stream, configuration, JsonOptions);
             }
 
-            File.Move(tempPath, SllmPaths.ProvidersFile, overwrite: true);
+            File.Move(tempPath, _path, overwrite: true);
         }
         finally
         {
