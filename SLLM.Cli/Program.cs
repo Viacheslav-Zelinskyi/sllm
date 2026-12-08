@@ -2,7 +2,6 @@
 using SLLM.Cli.Application;
 using SLLM.Cli.Extensions;
 using SLLM.Core.Extensions;
-using SLLM.Core.Services;
 using System.Text;
 
 Console.InputEncoding = Encoding.UTF8;

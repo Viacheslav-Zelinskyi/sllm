@@ -1,0 +1,16 @@
+{
+  "Configuration": {
+    "Name": "ChatGPT",
+    "Type": "ChatGPT",
+    "BaseUrl": "https://api.openai.com/v1",
+    "Enabled": true,
+    "Models": {}
+  },
+  "Setup": {
+    "EditableFields": [],
+    "Authentication": {
+      "Type": "ChatGPT",
+      "Required": true
+    }
+  }
+}

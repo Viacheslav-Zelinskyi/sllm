@@ -8,6 +8,7 @@
         Medium,
         High,
         XHigh,
-        Max
+        Max,
+        Ultra
     }
 }

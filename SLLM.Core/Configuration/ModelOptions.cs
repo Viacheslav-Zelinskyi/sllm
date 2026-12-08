@@ -8,6 +8,8 @@ public class ModelOptions
 
     public int? ContextWindow { get; set; }
 
+    public int? MaxContextWindow { get; set; }
+
     public int? MaxOutputTokens { get; set; }
 
     public ModelCapabilities Capabilities { get; set; } = new();

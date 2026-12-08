@@ -1,5 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using SLLM.Core.Authentication.OpenAI;
 using SLLM.Core.Configuration;
 using SLLM.Core.Factories;
 using SLLM.Core.Interfaces;
@@ -45,6 +46,11 @@ public static class CoreServiceExtensions
         services.AddSingleton<SessionManager>();
         services.AddSingleton<ProviderTemplateService>();
 
+        services.AddSingleton<OpenAiTokenValidator>();
+        services.AddSingleton<OpenAiAuthService>();
+        services.AddSingleton<OpenAiTokenStore>();
+        services.AddSingleton<OpenAiModelService>();
+
         services.AddSingleton(
             new JsonFileStore<ProvidersOptions>(
                 SllmPaths.ProvidersFile));
@@ -58,6 +64,18 @@ public static class CoreServiceExtensions
     public static void InitializeCore(
         this IServiceProvider serviceProvider)
     {
+        var settingsStore = serviceProvider
+       .GetRequiredService<JsonFileStore<AppSettings>>();
+
+        var settings = settingsStore.Load();
+
+        if (string.IsNullOrWhiteSpace(settings.HostId))
+        {
+            settings.HostId = $"urn:uuid:{Guid.NewGuid()}";
+
+            settingsStore.Save(settings);
+        }
+
         serviceProvider
             .GetRequiredService<ModelManager>()
             .RestoreSelection();

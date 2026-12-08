@@ -21,6 +21,8 @@ public class CommandRouter
 
     public async Task<bool> TryExecuteAsync(string input)
     {
+        input = input.TrimStart();
+
         if (!input.StartsWith('/'))
         {
             return false;

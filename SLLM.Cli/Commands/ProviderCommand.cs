@@ -1,5 +1,6 @@
 ﻿using SLLM.Cli.Commands.Interfaces;
 using SLLM.Cli.Presentation;
+using SLLM.Core.Authentication.OpenAI;
 using SLLM.Core.Configuration;
 using SLLM.Core.Interfaces;
 using SLLM.Core.Services;
@@ -13,6 +14,8 @@ public class ProviderCommand : ICliCommand
     private readonly ModelManager _modelManager;
     private readonly ICredentialStore _credentialStore;
     private readonly ConsoleRenderer _renderer;
+    private readonly OpenAiAuthService _openAiAuthService;
+    private readonly OpenAiTokenStore _openAiTokenStore;
 
     public string Name => "/provider";
 
@@ -23,21 +26,25 @@ public class ProviderCommand : ICliCommand
         ProviderTemplateService templateService,
         ModelManager modelManager,
         ICredentialStore credentialStore,
-        ConsoleRenderer renderer)
+        ConsoleRenderer renderer,
+        OpenAiAuthService openAiAuthService,
+         OpenAiTokenStore openAiTokenStore)
     {
         _providerManager = providerManager;
         _templateService = templateService;
         _modelManager = modelManager;
         _credentialStore = credentialStore;
         _renderer = renderer;
+        _openAiAuthService = openAiAuthService;
+        _openAiTokenStore = openAiTokenStore;
     }
 
-    public Task ExecuteAsync(string[] args)
+    public async Task ExecuteAsync(string[] args)
     {
         if (args.Length == 0)
         {
             PrintUsage();
-            return Task.CompletedTask;
+            return;
         }
 
         switch (args[0].ToLowerInvariant())
@@ -47,13 +54,13 @@ public class ProviderCommand : ICliCommand
                 break;
 
             case "add" when args.Length >= 2:
-                AddProvider(
+                await AddProviderAsync(
                     args[1],
                     args.Length >= 3 ? args[2] : args[1]);
                 break;
 
             case "edit" when args.Length == 2:
-                EditProvider(args[1]);
+                await EditProviderAsync(args[1]);
                 break;
 
             case "remove" when args.Length == 2:
@@ -64,8 +71,6 @@ public class ProviderCommand : ICliCommand
                 PrintUsage();
                 break;
         }
-
-        return Task.CompletedTask;
     }
 
     private void ShowTemplates()
@@ -90,9 +95,9 @@ public class ProviderCommand : ICliCommand
             """);
     }
 
-    private void AddProvider(
-        string templateId,
-        string providerId)
+    private async Task AddProviderAsync(
+    string templateId,
+    string providerId)
     {
         if (_providerManager.GetProvider(providerId) != null)
         {
@@ -107,7 +112,7 @@ public class ProviderCommand : ICliCommand
 
         EditFields(provider, template.Setup);
 
-        if (!ConfigureCredentials(
+        if (!await ConfigureCredentialsAsync(
             providerId, provider, template.Setup))
         {
             return;
@@ -120,7 +125,7 @@ public class ProviderCommand : ICliCommand
             $"Provider '{providerId}' added.");
     }
 
-    private void EditProvider(string providerId)
+    private async Task EditProviderAsync(string providerId)
     {
         var provider = _providerManager.GetProvider(providerId)
             ?? throw new KeyNotFoundException(
@@ -143,7 +148,7 @@ public class ProviderCommand : ICliCommand
             provider.CredentialId = null;
         }
 
-        if (!ConfigureCredentials(
+        if (!await ConfigureCredentialsAsync(
             providerId, provider, template.Setup))
         {
             return;
@@ -178,7 +183,14 @@ public class ProviderCommand : ICliCommand
 
         if (provider.CredentialId != null)
         {
-            _credentialStore.Remove(provider.CredentialId);
+            if (provider.Type == ProviderType.ChatGPT)
+            {
+                _openAiTokenStore.Remove(provider.CredentialId);
+            }
+            else
+            {
+                _credentialStore.Remove(provider.CredentialId);
+            }
         }
 
         if (_modelManager.ActiveProviderId == providerId)
@@ -241,7 +253,7 @@ public class ProviderCommand : ICliCommand
         }
     }
 
-    private bool ConfigureCredentials(
+    private async Task<bool> ConfigureCredentialsAsync(
         string providerId,
         ProviderOptions provider,
         ProviderSetupOptions setup)
@@ -250,6 +262,25 @@ public class ProviderCommand : ICliCommand
 
         if (authentication.Type == AuthenticationType.None)
         {
+            return true;
+        }
+
+        if (authentication.Type == AuthenticationType.ChatGPT)
+        {
+            if (provider.CredentialId != null)
+            {
+                return true;
+            }
+
+            _renderer.WriteMessage(
+                "Opening ChatGPT authorization...");
+
+            provider.CredentialId =
+                await _openAiAuthService.AuthorizeAsync();
+
+            _renderer.WriteMessage(
+                "ChatGPT authorization successful.");
+
             return true;
         }
 

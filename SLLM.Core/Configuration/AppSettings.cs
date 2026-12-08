@@ -5,6 +5,9 @@ namespace SLLM.Core.Configuration;
 public class AppSettings
 {
     public LastSelectedModelConfig? LastSelectedModel { get; set; }
+
+    public string? HostId { get; set; }
+
 }
 
 public readonly struct LastSelectedModelConfig

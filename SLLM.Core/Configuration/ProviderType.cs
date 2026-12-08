@@ -7,5 +7,6 @@ public enum ProviderType
     OpenAI,
     OpenAICompatible,
     Anthropic,
-    Codex
+    Codex,
+    ChatGPT
 }

@@ -67,9 +67,11 @@ public class ModelManager
                 $"Model '{modelId}' not found.");
         }
 
-        string? apiKey = provider.CredentialId == null
-            ? null
-            : _credentialStore.Get(provider.CredentialId);
+        string? apiKey =
+            provider.Type == ProviderType.ChatGPT ||
+            provider.CredentialId == null
+                ? null
+                : _credentialStore.Get(provider.CredentialId);
 
         var client = _clientFactory.Create(
             provider, modelId, apiKey);

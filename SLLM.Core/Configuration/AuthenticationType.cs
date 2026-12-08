@@ -4,5 +4,6 @@ public enum AuthenticationType
 {
     None,
     ApiKey,
-    OAuth
+    OAuth,
+    ChatGPT
 }
