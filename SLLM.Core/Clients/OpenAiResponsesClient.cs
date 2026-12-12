@@ -114,6 +114,9 @@ public sealed class OpenAiResponsesClient : ILlmClient
 
         var parser = SseParser.Create(stream);
 
+        bool hasReasoningText = false;
+        bool pendingReasoningSeparator = false;
+
         await foreach (var item in parser
             .EnumerateAsync(cancellationToken))
         {
@@ -148,15 +151,29 @@ public sealed class OpenAiResponsesClient : ILlmClient
 
                     break;
 
+                case "response.reasoning_summary_part.done":
+
+                    pendingReasoningSeparator = hasReasoningText;
+
+                    break;
+
                 case "response.reasoning_summary_text.delta":
 
-                    if (root.TryGetProperty(
-                            "delta", out var reasoningDelta))
+                    if (root.TryGetProperty("delta", out var reasoningDelta))
                     {
                         string? text = reasoningDelta.GetString();
 
                         if (!string.IsNullOrEmpty(text))
                         {
+                            if (pendingReasoningSeparator)
+                            {
+                                yield return new ReasoningDeltaEvent("\n\n");
+
+                                pendingReasoningSeparator = false;
+                            }
+
+                            hasReasoningText = true;
+
                             yield return new ReasoningDeltaEvent(text);
                         }
                     }

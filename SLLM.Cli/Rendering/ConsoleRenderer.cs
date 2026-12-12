@@ -155,4 +155,29 @@ public class ConsoleRenderer
             Console.ForegroundColor = previousColor;
         }
     }
+
+    public void WriteMetrics(GenerationMetrics metrics)
+    {
+        static string FormatTime(TimeSpan? time)
+        {
+            return time.HasValue
+                ? $"{time.Value.TotalSeconds:F2}s"
+                : "N/A";
+        }
+
+        static string FormatRate(double? rate)
+        {
+            return rate.HasValue
+                ? $"{rate.Value:F2} tok/s"
+                : "N/A";
+        }
+
+        WriteColored(
+            $"TTFT: {FormatTime(metrics.TimeToFirstToken)} | " +
+            $"TTFA: {FormatTime(metrics.TimeToFirstAnswer)} | " +
+            $"Total: {FormatTime(metrics.TotalDuration)}\n" +
+            $"Effective: {FormatRate(metrics.TokensPerSecond)} | " +
+            $"Answer: {FormatRate(metrics.AnswerTokensPerSecond)}\n",
+            ConsoleColor.DarkGray);
+    }
 }

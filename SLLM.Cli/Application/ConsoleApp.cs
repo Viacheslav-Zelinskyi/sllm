@@ -88,8 +88,8 @@ public class ConsoleApp
     }
 
     private async Task GenerateAnswerAsync(
-        Guid sessionId,
-        string prompt)
+     Guid sessionId,
+     string prompt)
     {
         using var cancellationSource =
             new CancellationTokenSource();
@@ -112,10 +112,17 @@ public class ConsoleApp
             ReasoningEffort = ReasoningEffort.High
         };
 
-        _generationRenderer.Begin();
+        var timer = new GenerationTimer();
+
+        bool hasVisibleOutput = false;
 
         try
         {
+            _generationRenderer.Begin();
+
+            await using var spinner =
+                new GenerationSpinner();
+
             try
             {
                 await foreach (var llmEvent in
@@ -125,6 +132,26 @@ public class ConsoleApp
                         options,
                         cancellationSource.Token))
                 {
+                    timer.Observe(llmEvent);
+
+                    bool isVisibleOutput = llmEvent switch
+                    {
+                        TextDeltaEvent text =>
+                            !string.IsNullOrEmpty(text.Text),
+
+                        ReasoningDeltaEvent reasoning =>
+                            !string.IsNullOrEmpty(reasoning.Text),
+
+                        _ => false
+                    };
+
+                    if (!hasVisibleOutput && isVisibleOutput)
+                    {
+                        await spinner.StopAsync();
+
+                        hasVisibleOutput = true;
+                    }
+
                     _generationRenderer.Render(llmEvent);
 
                     switch (llmEvent)
@@ -141,6 +168,10 @@ public class ConsoleApp
             }
             finally
             {
+                timer.Complete();
+
+                await spinner.StopAsync();
+
                 _generationRenderer.Complete();
             }
 
@@ -148,6 +179,9 @@ public class ConsoleApp
             {
                 _consoleRenderer.WriteUsage(lastUsage);
             }
+
+            _consoleRenderer.WriteMetrics(
+                timer.Complete());
 
             if (finishReason != GenerationFinishReason.Stop)
             {
@@ -160,6 +194,9 @@ public class ConsoleApp
         {
             _consoleRenderer.WriteWarning(
                 "\nOperation was canceled.");
+
+            _consoleRenderer.WriteMetrics(
+                timer.Complete());
         }
         catch (Exception exception)
         {
