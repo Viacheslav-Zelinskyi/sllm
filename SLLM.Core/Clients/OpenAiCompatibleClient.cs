@@ -1,6 +1,7 @@
 ﻿using SLLM.Core.Configuration;
 using SLLM.Core.Interfaces;
 using SLLM.Core.Models;
+using SLLM.Core.Models.Events;
 using SLLM.Core.Models.OpenAI;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -37,8 +38,9 @@ public class OpenAiCompatibleClient : ILlmClient
         _apiKey = apiKey;
     }
 
-    public async IAsyncEnumerable<string> GetAnswerAsync(
+    public async IAsyncEnumerable<LlmEvent> GetAnswerAsync(
         IReadOnlyList<ChatMessage> messages,
+        GenerationOptions? options = null,
         [EnumeratorCancellation]
         CancellationToken cancellationToken = default)
     {
@@ -48,6 +50,10 @@ public class OpenAiCompatibleClient : ILlmClient
         }
 
         var body = BuildRequest(messages);
+
+        body.Temperature = options?.Temperature;
+        body.TopP = options?.TopP;
+        body.MaxTokens = options?.MaxOutputTokens;
 
         string url =
             $"{_options.BaseUrl.TrimEnd('/')}/chat/completions";
@@ -87,14 +93,13 @@ public class OpenAiCompatibleClient : ILlmClient
 
         var parser = SseParser.Create(stream);
 
-        bool completed = false;
+        GenerationFinishReason? finishReason = null;
 
         await foreach (var item in parser
             .EnumerateAsync(cancellationToken))
         {
             if (item.Data.Trim() == "[DONE]")
             {
-                completed = true;
                 break;
             }
 
@@ -109,6 +114,17 @@ public class OpenAiCompatibleClient : ILlmClient
                         ?? "Provider generation failed.");
             }
 
+            if (result?.Usage != null)
+            {
+                yield return new UsageEvent(
+                    InputTokens: result.Usage.PromptTokens,
+                    OutputTokens: result.Usage.CompletionTokens,
+                    ReasoningTokens: result.Usage
+                        .CompletionTokensDetails?.ReasoningTokens,
+                    CachedInputTokens: result.Usage
+                        .PromptTokensDetails?.CachedTokens);
+            }
+
             var choice = result?.Choices?.FirstOrDefault();
 
             if (choice == null)
@@ -116,27 +132,45 @@ public class OpenAiCompatibleClient : ILlmClient
                 continue;
             }
 
-            if (!string.IsNullOrEmpty(choice.Delta?.Content))
+            if (!string.IsNullOrEmpty(
+                    choice.Delta?.ReasoningContent))
             {
-                yield return choice.Delta.Content;
+                yield return new ReasoningDeltaEvent(
+                    choice.Delta.ReasoningContent);
             }
 
-            if (choice.FinishReason == "stop")
+            if (!string.IsNullOrEmpty(choice.Delta?.Content))
             {
-                completed = true;
+                yield return new TextDeltaEvent(
+                    choice.Delta.Content);
             }
-            else if (!string.IsNullOrEmpty(choice.FinishReason))
+
+            if (!string.IsNullOrEmpty(choice.FinishReason))
             {
-                throw new InvalidOperationException(
-                    $"Generation stopped: {choice.FinishReason}");
+                finishReason = choice.FinishReason switch
+                {
+                    "stop" => GenerationFinishReason.Stop,
+                    "length" => GenerationFinishReason.Length,
+
+                    "tool_calls" or "function_call" =>
+                        GenerationFinishReason.ToolCall,
+
+                    "content_filter" =>
+                        GenerationFinishReason.ContentFilter,
+
+                    _ => GenerationFinishReason.Unknown
+                };
             }
         }
 
-        if (!completed)
+        if (finishReason == null)
         {
             throw new IOException(
                 "Provider stream ended unexpectedly.");
         }
+
+        yield return new GenerationCompletedEvent(
+            finishReason.Value);
     }
 
     private OpenAiRequest BuildRequest(

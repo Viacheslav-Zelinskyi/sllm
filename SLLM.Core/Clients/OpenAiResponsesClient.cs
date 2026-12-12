@@ -1,6 +1,7 @@
 ﻿using SLLM.Core.Authentication.OpenAI;
 using SLLM.Core.Interfaces;
 using SLLM.Core.Models;
+using SLLM.Core.Models.Events;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Net.ServerSentEvents;
@@ -31,8 +32,9 @@ public sealed class OpenAiResponsesClient : ILlmClient
         _modelId = modelId;
     }
 
-    public async IAsyncEnumerable<string> GetAnswerAsync(
+    public async IAsyncEnumerable<LlmEvent> GetAnswerAsync(
         IReadOnlyList<ChatMessage> messages,
+        GenerationOptions? options = null,
         [EnumeratorCancellation]
         CancellationToken cancellationToken = default)
     {
@@ -46,15 +48,15 @@ public sealed class OpenAiResponsesClient : ILlmClient
                 _credentialId,
                 cancellationToken);
 
-        var body = new
+        var body = new Dictionary<string, object>
         {
-            model = _modelId,
+            ["model"] = _modelId,
 
-            input = messages.Select(message => new
+            ["input"] = messages.Select(message => new
             {
                 role = message.Role switch
                 {
-                    MessageRole.System => "system",
+                    MessageRole.System => "developer",
                     MessageRole.User => "user",
                     MessageRole.Assistant => "assistant",
 
@@ -65,9 +67,27 @@ public sealed class OpenAiResponsesClient : ILlmClient
                 content = message.Content
             }).ToArray(),
 
-            store = false,
-            stream = true
+            ["store"] = false,
+            ["stream"] = true
         };
+
+        if (options?.ReasoningEffort is { } effort)
+        {
+            body["reasoning"] = new
+            {
+                effort = effort.ToString().ToLowerInvariant(),
+                summary = "auto"
+            };
+        }
+
+        if (options?.Temperature != null ||
+            options?.TopP != null ||
+            options?.MaxOutputTokens != null)
+        {
+            throw new NotSupportedException(
+                "ChatGPT subscription API does not support " +
+                "temperature, top_p or max_output_tokens.");
+        }
 
         using var request = new HttpRequestMessage(
             HttpMethod.Post, Endpoint);
@@ -102,8 +122,7 @@ public sealed class OpenAiResponsesClient : ILlmClient
                 break;
             }
 
-            using var document =
-                JsonDocument.Parse(item.Data);
+            using var document = JsonDocument.Parse(item.Data);
 
             var root = document.RootElement;
 
@@ -115,25 +134,54 @@ public sealed class OpenAiResponsesClient : ILlmClient
             switch (type.GetString())
             {
                 case "response.output_text.delta":
+                case "response.refusal.delta":
 
-                    if (root.TryGetProperty(
-                        "delta", out var delta))
+                    if (root.TryGetProperty("delta", out var delta))
                     {
                         string? text = delta.GetString();
 
                         if (!string.IsNullOrEmpty(text))
                         {
-                            yield return text;
+                            yield return new TextDeltaEvent(text);
+                        }
+                    }
+
+                    break;
+
+                case "response.reasoning_summary_text.delta":
+
+                    if (root.TryGetProperty(
+                            "delta", out var reasoningDelta))
+                    {
+                        string? text = reasoningDelta.GetString();
+
+                        if (!string.IsNullOrEmpty(text))
+                        {
+                            yield return new ReasoningDeltaEvent(text);
                         }
                     }
 
                     break;
 
                 case "response.completed":
+                case "response.incomplete":
+
+                    var result = root.GetProperty("response");
+
+                    if (TryReadUsage(result) is { } usage)
+                    {
+                        yield return usage;
+                    }
+
+                    var reason = type.GetString() == "response.completed"
+                        ? GenerationFinishReason.Stop
+                        : GetIncompleteReason(result);
+
+                    yield return new GenerationCompletedEvent(reason);
+
                     yield break;
 
                 case "response.failed":
-                case "response.incomplete":
                 case "error":
 
                     throw new InvalidOperationException(
@@ -143,5 +191,67 @@ public sealed class OpenAiResponsesClient : ILlmClient
 
         throw new IOException(
             "OpenAI stream ended unexpectedly.");
+    }
+
+    private static GenerationFinishReason GetIncompleteReason(
+    JsonElement response)
+    {
+        if (!response.TryGetProperty(
+                "incomplete_details", out var details) ||
+            details.ValueKind != JsonValueKind.Object ||
+            !details.TryGetProperty("reason", out var reason))
+        {
+            return GenerationFinishReason.Unknown;
+        }
+
+        return reason.GetString() switch
+        {
+            "max_output_tokens" => GenerationFinishReason.Length,
+
+            "content_filter" =>
+                GenerationFinishReason.ContentFilter,
+
+            _ => GenerationFinishReason.Unknown
+        };
+    }
+
+    private static UsageEvent? TryReadUsage(
+    JsonElement response)
+    {
+        if (!response.TryGetProperty("usage", out var usage) ||
+            usage.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        return new UsageEvent(
+            InputTokens: ReadInt(usage, "input_tokens"),
+
+            OutputTokens: ReadInt(usage, "output_tokens"),
+
+            ReasoningTokens: usage.TryGetProperty(
+                "output_tokens_details", out var outputDetails)
+                    ? ReadInt(outputDetails, "reasoning_tokens")
+                    : null,
+
+            CachedInputTokens: usage.TryGetProperty(
+                "input_tokens_details", out var inputDetails)
+                    ? ReadInt(inputDetails, "cached_tokens")
+                    : null);
+    }
+
+    private static int? ReadInt(
+        JsonElement element,
+        string propertyName)
+    {
+        if (element.ValueKind == JsonValueKind.Object &&
+            element.TryGetProperty(propertyName, out var property) &&
+            property.ValueKind == JsonValueKind.Number &&
+            property.TryGetInt32(out int value))
+        {
+            return value;
+        }
+
+        return null;
     }
 }

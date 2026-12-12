@@ -2,6 +2,7 @@
 using SLLM.Core.Configuration;
 using SLLM.Core.Interfaces;
 using SLLM.Core.Models;
+using SLLM.Core.Models.Events;
 using SLLM.Core.Models.Gemini;
 using System.Net.Http.Json;
 using System.Net.ServerSentEvents;
@@ -37,8 +38,9 @@ public class GeminiClient : ILlmClient
         _apiKey = apiKey;
     }
 
-    public async IAsyncEnumerable<string> GetAnswerAsync(
+    public async IAsyncEnumerable<LlmEvent> GetAnswerAsync(
         IReadOnlyList<ChatMessage> messages,
+        GenerationOptions? options = null,
         [EnumeratorCancellation]
         CancellationToken cancellationToken = default)
     {
@@ -48,6 +50,16 @@ public class GeminiClient : ILlmClient
         }
 
         var body = BuildRequest(messages);
+
+        if (options != null)
+        {
+            body.GenerationConfig = new GeminiGenerationConfig
+            {
+                Temperature = options.Temperature,
+                TopP = options.TopP,
+                MaxOutputTokens = options.MaxOutputTokens
+            };
+        }
 
         string url =
             $"{_options.BaseUrl}models/{_modelId}" +
@@ -77,7 +89,9 @@ public class GeminiClient : ILlmClient
 
         var parser = SseParser.Create(stream);
 
-        bool completed = false;
+        GenerationFinishReason? finishReason = null;
+
+        GeminiUsageMetadata? usage = null;
 
         await foreach (var item in parser
             .EnumerateAsync(cancellationToken))
@@ -86,15 +100,26 @@ public class GeminiClient : ILlmClient
                 .Deserialize<GeminiResponse>(
                     item.Data, JsonOptions);
 
-            if (result?.PromptFeedback?.BlockReason
-                is string blockReason)
+            if (result == null)
             {
-                throw new InvalidOperationException(
-                    $"Prompt blocked: {blockReason}");
+                continue;
             }
 
-            var candidate = result?.Candidates?
-                .FirstOrDefault();
+            if (result.UsageMetadata != null)
+            {
+                usage = result.UsageMetadata;
+            }
+
+            if (!string.IsNullOrEmpty(
+                    result.PromptFeedback?.BlockReason))
+            {
+                finishReason =
+                    GenerationFinishReason.ContentFilter;
+
+                break;
+            }
+
+            var candidate = result.Candidates?.FirstOrDefault();
 
             if (candidate == null)
             {
@@ -105,31 +130,67 @@ public class GeminiClient : ILlmClient
             {
                 foreach (var part in candidate.Content.Parts)
                 {
-                    if (!part.Thought &&
-                        !string.IsNullOrEmpty(part.Text))
+                    if (string.IsNullOrEmpty(part.Text))
                     {
-                        yield return part.Text;
+                        continue;
+                    }
+
+                    if (part.Thought == true)
+                    {
+                        yield return new ReasoningDeltaEvent(
+                            part.Text);
+                    }
+                    else
+                    {
+                        yield return new TextDeltaEvent(
+                            part.Text);
                     }
                 }
             }
 
-            if (candidate.FinishReason == "STOP")
+            if (!string.IsNullOrEmpty(candidate.FinishReason))
             {
-                completed = true;
-            }
-            else if (!string.IsNullOrEmpty(
-                candidate.FinishReason))
-            {
-                throw new InvalidOperationException(
-                    $"Generation stopped: {candidate.FinishReason}");
+                finishReason = candidate.FinishReason switch
+                {
+                    "STOP" => GenerationFinishReason.Stop,
+
+                    "MAX_TOKENS" =>
+                        GenerationFinishReason.Length,
+
+                    "SAFETY" or
+                    "RECITATION" or
+                    "BLOCKLIST" or
+                    "PROHIBITED_CONTENT" or
+                    "SPII" =>
+                        GenerationFinishReason.ContentFilter,
+
+                    _ => GenerationFinishReason.Unknown
+                };
             }
         }
 
-        if (!completed)
+        if (finishReason == null)
         {
             throw new IOException(
                 "Gemini stream ended unexpectedly.");
         }
+
+        if (usage != null)
+        {
+            int? outputTokens = usage.CandidatesTokenCount.HasValue
+                ? usage.CandidatesTokenCount.Value +
+                    (usage.ThoughtsTokenCount ?? 0)
+                : null;
+
+            yield return new UsageEvent(
+                InputTokens: usage.PromptTokenCount,
+                OutputTokens: outputTokens,
+                ReasoningTokens: usage.ThoughtsTokenCount,
+                CachedInputTokens: usage.CachedContentTokenCount);
+        }
+
+        yield return new GenerationCompletedEvent(
+            finishReason.Value);
     }
 
     private static GeminiRequest BuildRequest(

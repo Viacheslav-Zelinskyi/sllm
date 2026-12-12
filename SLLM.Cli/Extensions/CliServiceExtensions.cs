@@ -3,7 +3,7 @@ using SLLM.Cli.Application;
 using SLLM.Cli.Commands;
 using SLLM.Cli.Commands.Interfaces;
 using SLLM.Cli.Models;
-using SLLM.Cli.Presentation;
+using SLLM.Cli.Rendering;
 
 namespace SLLM.Cli.Extensions;
 
@@ -16,6 +16,9 @@ public static class CliServiceExtensions
         services.AddSingleton<ConsoleRenderer>();
         services.AddSingleton<ConsoleApp>();
         services.AddSingleton<CommandRouter>();
+        services.AddSingleton<GenerationRenderer>();
+        services.AddSingleton<MarkdownRenderer>();
+        services.AddSingleton<StreamingMarkdownBuffer>();
 
         services.AddSingleton<ICliCommand, ExitCommand>();
         services.AddSingleton<ICliCommand, HelpCommand>();

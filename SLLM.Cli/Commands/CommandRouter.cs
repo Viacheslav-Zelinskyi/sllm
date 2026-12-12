@@ -1,5 +1,5 @@
 ﻿using SLLM.Cli.Commands.Interfaces;
-using SLLM.Cli.Presentation;
+using SLLM.Cli.Rendering;
 
 namespace SLLM.Cli.Commands;
 

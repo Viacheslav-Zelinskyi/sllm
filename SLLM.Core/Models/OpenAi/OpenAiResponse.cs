@@ -7,6 +7,8 @@ public class OpenAiResponse
     public List<OpenAiChoice>? Choices { get; set; }
 
     public OpenAiError? Error { get; set; }
+
+    public OpenAiUsage? Usage { get; set; }
 }
 
 public class OpenAiChoice
@@ -28,4 +30,35 @@ public class OpenAiDelta
 public class OpenAiError
 {
     public string? Message { get; set; }
+}
+
+public class OpenAiUsage
+{
+    [JsonPropertyName("prompt_tokens")]
+    public int? PromptTokens { get; set; }
+
+    [JsonPropertyName("completion_tokens")]
+    public int? CompletionTokens { get; set; }
+
+    [JsonPropertyName("prompt_tokens_details")]
+    public OpenAiPromptTokensDetails?
+        PromptTokensDetails
+    { get; set; }
+
+    [JsonPropertyName("completion_tokens_details")]
+    public OpenAiCompletionTokensDetails?
+        CompletionTokensDetails
+    { get; set; }
+}
+
+public class OpenAiPromptTokensDetails
+{
+    [JsonPropertyName("cached_tokens")]
+    public int? CachedTokens { get; set; }
+}
+
+public class OpenAiCompletionTokensDetails
+{
+    [JsonPropertyName("reasoning_tokens")]
+    public int? ReasoningTokens { get; set; }
 }

@@ -1,7 +1,8 @@
 ﻿using SLLM.Core.Models;
+using SLLM.Core.Models.Events;
 using System.Text;
 
-namespace SLLM.Cli.Presentation;
+namespace SLLM.Cli.Rendering;
 
 public class ConsoleRenderer
 {
@@ -45,18 +46,6 @@ public class ConsoleRenderer
         Console.ForegroundColor = ConsoleColor.Red;
         Console.WriteLine(message);
         Console.ResetColor();
-    }
-
-    public void WriteAssistantHeader()
-    {
-        Console.ForegroundColor = ConsoleColor.Green;
-        Console.Write("Assistant: ");
-        Console.ResetColor();
-    }
-
-    public void WriteChunk(string chunk)
-    {
-        Console.Write(chunk);
     }
 
     public void WriteWarning(string message)
@@ -126,5 +115,44 @@ public class ConsoleRenderer
         return string.IsNullOrWhiteSpace(value)
             ? defaultValue
             : value.Trim();
+    }
+
+    public void WriteUsage(UsageEvent usage)
+    {
+        var previousColor = Console.ForegroundColor;
+
+        try
+        {
+            Console.ForegroundColor = ConsoleColor.DarkGray;
+
+            Console.WriteLine();
+
+            Console.WriteLine(
+                $"Input: {usage.InputTokens?.ToString() ?? "N/A"} | " +
+                $"Output: {usage.OutputTokens?.ToString() ?? "N/A"} | " +
+                $"Reasoning: {usage.ReasoningTokens?.ToString() ?? "N/A"} | " +
+                $"Cached: {usage.CachedInputTokens?.ToString() ?? "N/A"}");
+        }
+        finally
+        {
+            Console.ForegroundColor = previousColor;
+        }
+    }
+
+    public void WriteColored(
+        string text,
+        ConsoleColor color)
+    {
+        var previousColor = Console.ForegroundColor;
+
+        try
+        {
+            Console.ForegroundColor = color;
+            Console.Write(text);
+        }
+        finally
+        {
+            Console.ForegroundColor = previousColor;
+        }
     }
 }

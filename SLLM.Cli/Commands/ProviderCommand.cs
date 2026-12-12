@@ -1,5 +1,5 @@
 ﻿using SLLM.Cli.Commands.Interfaces;
-using SLLM.Cli.Presentation;
+using SLLM.Cli.Rendering;
 using SLLM.Core.Authentication.OpenAI;
 using SLLM.Core.Configuration;
 using SLLM.Core.Interfaces;

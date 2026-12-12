@@ -1,6 +1,8 @@
 ﻿using SLLM.Cli.Commands;
 using SLLM.Cli.Models;
-using SLLM.Cli.Presentation;
+using SLLM.Cli.Rendering;
+using SLLM.Core.Models;
+using SLLM.Core.Models.Events;
 using SLLM.Core.Services;
 
 namespace SLLM.Cli.Application;
@@ -13,6 +15,7 @@ public class ConsoleApp
     private readonly CommandRouter _commandRouter;
     private readonly CliState _state;
     private readonly ModelManager _modelManager;
+    private readonly GenerationRenderer _generationRenderer;
 
     public ConsoleApp(
         ChatService chatService,
@@ -20,7 +23,8 @@ public class ConsoleApp
         SessionManager sessionManager,
         CommandRouter commandRouter,
         CliState state,
-        ModelManager modelManager)
+        ModelManager modelManager,
+        GenerationRenderer generationRenderer)
     {
         _chatService = chatService;
         _consoleRenderer = consoleRenderer;
@@ -28,6 +32,7 @@ public class ConsoleApp
         _commandRouter = commandRouter;
         _state = state;
         _modelManager = modelManager;
+        _generationRenderer = generationRenderer;
     }
 
     public async Task RunAsync()
@@ -52,7 +57,8 @@ public class ConsoleApp
                 continue;
             }
 
-            if (await _commandRouter.TryExecuteAsync(prompt))
+            if (await _commandRouter.TryExecuteAsync(
+                    prompt.TrimStart()))
             {
                 continue;
             }
@@ -88,7 +94,7 @@ public class ConsoleApp
         using var cancellationSource =
             new CancellationTokenSource();
 
-        ConsoleCancelEventHandler cancelHandler = (sender, e) =>
+        ConsoleCancelEventHandler cancelHandler = (_, e) =>
         {
             e.Cancel = true;
             cancellationSource.Cancel();
@@ -96,16 +102,57 @@ public class ConsoleApp
 
         Console.CancelKeyPress += cancelHandler;
 
+        UsageEvent? lastUsage = null;
+
+        GenerationFinishReason finishReason =
+            GenerationFinishReason.Unknown;
+
+        var options = new GenerationOptions
+        {
+            ReasoningEffort = ReasoningEffort.High
+        };
+
+        _generationRenderer.Begin();
+
         try
         {
-            _consoleRenderer.WriteAssistantHeader();
-
-            await foreach (var chunk in _chatService.SendMessageAsync(
-                sessionId,
-                prompt,
-                cancellationSource.Token))
+            try
             {
-                _consoleRenderer.WriteChunk(chunk);
+                await foreach (var llmEvent in
+                    _chatService.SendMessageAsync(
+                        sessionId,
+                        prompt,
+                        options,
+                        cancellationSource.Token))
+                {
+                    _generationRenderer.Render(llmEvent);
+
+                    switch (llmEvent)
+                    {
+                        case UsageEvent usage:
+                            lastUsage = usage;
+                            break;
+
+                        case GenerationCompletedEvent completed:
+                            finishReason = completed.Reason;
+                            break;
+                    }
+                }
+            }
+            finally
+            {
+                _generationRenderer.Complete();
+            }
+
+            if (lastUsage != null)
+            {
+                _consoleRenderer.WriteUsage(lastUsage);
+            }
+
+            if (finishReason != GenerationFinishReason.Stop)
+            {
+                _consoleRenderer.WriteWarning(
+                    $"Generation finished: {finishReason}");
             }
         }
         catch (OperationCanceledException)
@@ -113,6 +160,11 @@ public class ConsoleApp
         {
             _consoleRenderer.WriteWarning(
                 "\nOperation was canceled.");
+        }
+        catch (Exception exception)
+        {
+            _consoleRenderer.WriteError(
+                $"Generation failed: {exception.Message}");
         }
         finally
         {
