@@ -16,6 +16,7 @@ public class ConsoleApp
     private readonly CliState _state;
     private readonly ModelManager _modelManager;
     private readonly GenerationRenderer _generationRenderer;
+    private readonly GenerationSettingsManager _generationSettings;
 
     public ConsoleApp(
         ChatService chatService,
@@ -24,7 +25,8 @@ public class ConsoleApp
         CommandRouter commandRouter,
         CliState state,
         ModelManager modelManager,
-        GenerationRenderer generationRenderer)
+        GenerationRenderer generationRenderer,
+        GenerationSettingsManager generationSettings)
     {
         _chatService = chatService;
         _consoleRenderer = consoleRenderer;
@@ -33,6 +35,7 @@ public class ConsoleApp
         _state = state;
         _modelManager = modelManager;
         _generationRenderer = generationRenderer;
+        _generationSettings = generationSettings;
     }
 
     public async Task RunAsync()
@@ -107,10 +110,9 @@ public class ConsoleApp
         GenerationFinishReason finishReason =
             GenerationFinishReason.Unknown;
 
-        var options = new GenerationOptions
-        {
-            ReasoningEffort = ReasoningEffort.High
-        };
+        var options = _generationSettings.GetOptions(
+            _modelManager.ActiveProviderId!,
+            _modelManager.ActiveModelId!);
 
         var timer = new GenerationTimer();
 

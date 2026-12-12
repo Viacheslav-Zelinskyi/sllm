@@ -1,4 +1,5 @@
-﻿using System.Text.Json.Serialization;
+﻿using SLLM.Core.Models;
+using System.Text.Json.Serialization;
 
 namespace SLLM.Core.Configuration;
 
@@ -7,6 +8,10 @@ public class AppSettings
     public LastSelectedModelConfig? LastSelectedModel { get; set; }
 
     public string? HostId { get; set; }
+
+    public Dictionary<string, Dictionary<string, GenerationOptions>>
+        ModelGenerationOptions
+    { get; set; } = new();
 
 }
 

@@ -45,6 +45,7 @@ public static class CoreServiceExtensions
         services.AddSingleton<ChatService>();
         services.AddSingleton<SessionManager>();
         services.AddSingleton<ProviderTemplateService>();
+        services.AddSingleton<GenerationSettingsManager>();
 
         services.AddSingleton<OpenAiTokenValidator>();
         services.AddSingleton<OpenAiAuthService>();

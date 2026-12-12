@@ -32,6 +32,7 @@ public static class CliServiceExtensions
         services.AddSingleton<ICliCommand, ProvidersCommand>();
         services.AddSingleton<ICliCommand, ModelCommand>();
         services.AddSingleton<ICliCommand, ModelsCommand>();
+        services.AddSingleton<ICliCommand, EffortCommand>();
 
         return services;
     }
