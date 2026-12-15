@@ -4,6 +4,7 @@ using SLLM.Core.Authentication.OpenAI;
 using SLLM.Core.Configuration;
 using SLLM.Core.Factories;
 using SLLM.Core.Interfaces;
+using SLLM.Core.Security;
 using SLLM.Core.Services;
 using SLLM.Core.Storage;
 using SLLM.Core.Workspaces;
@@ -48,6 +49,7 @@ public static class CoreServiceExtensions
         services.AddSingleton<ProviderTemplateService>();
         services.AddSingleton<GenerationSettingsManager>();
         services.AddSingleton<WorkspaceManager>();
+        services.AddSingleton<WorkspaceBoundary>();
 
         services.AddSingleton<OpenAiTokenValidator>();
         services.AddSingleton<OpenAiAuthService>();

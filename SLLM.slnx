@@ -1,4 +1,5 @@
 <Solution>
   <Project Path="./SLLM.Core/SLLM.Core.csproj" Id="b374bd1b-4e7d-4154-b9ec-7e1392bf3068" />
   <Project Path="./SLLM.Cli/SLLM.Cli.csproj" />
+  <Project Path="SLLM.Security.Tests/SLLM.Security.Tests.csproj" />
 </Solution>
