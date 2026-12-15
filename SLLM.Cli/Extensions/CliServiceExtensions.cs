@@ -19,6 +19,7 @@ public static class CliServiceExtensions
         services.AddSingleton<GenerationRenderer>();
         services.AddSingleton<MarkdownRenderer>();
         services.AddSingleton<StreamingMarkdownBuffer>();
+        services.AddSingleton<StatusBarRenderer>();
 
         services.AddSingleton<ICliCommand, ExitCommand>();
         services.AddSingleton<ICliCommand, HelpCommand>();
@@ -33,6 +34,7 @@ public static class CliServiceExtensions
         services.AddSingleton<ICliCommand, ModelCommand>();
         services.AddSingleton<ICliCommand, ModelsCommand>();
         services.AddSingleton<ICliCommand, EffortCommand>();
+        services.AddSingleton<ICliCommand, WorkspaceCommand>();
 
         return services;
     }

@@ -17,6 +17,7 @@ public class ConsoleApp
     private readonly ModelManager _modelManager;
     private readonly GenerationRenderer _generationRenderer;
     private readonly GenerationSettingsManager _generationSettings;
+    private readonly StatusBarRenderer _statusBarRenderer;
 
     public ConsoleApp(
         ChatService chatService,
@@ -26,7 +27,8 @@ public class ConsoleApp
         CliState state,
         ModelManager modelManager,
         GenerationRenderer generationRenderer,
-        GenerationSettingsManager generationSettings)
+        GenerationSettingsManager generationSettings,
+        StatusBarRenderer statusBarRenderer)
     {
         _chatService = chatService;
         _consoleRenderer = consoleRenderer;
@@ -36,6 +38,7 @@ public class ConsoleApp
         _modelManager = modelManager;
         _generationRenderer = generationRenderer;
         _generationSettings = generationSettings;
+        _statusBarRenderer = statusBarRenderer;
     }
 
     public async Task RunAsync()
@@ -45,6 +48,8 @@ public class ConsoleApp
 
         while (_state.IsRunning)
         {
+            _statusBarRenderer.Render();
+
             var prompt = _consoleRenderer.ReadPrompt();
 
             if (prompt == null)

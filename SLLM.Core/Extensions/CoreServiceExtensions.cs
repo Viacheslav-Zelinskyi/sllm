@@ -6,6 +6,7 @@ using SLLM.Core.Factories;
 using SLLM.Core.Interfaces;
 using SLLM.Core.Services;
 using SLLM.Core.Storage;
+using SLLM.Core.Workspaces;
 
 namespace SLLM.Core.Extensions;
 
@@ -46,6 +47,7 @@ public static class CoreServiceExtensions
         services.AddSingleton<SessionManager>();
         services.AddSingleton<ProviderTemplateService>();
         services.AddSingleton<GenerationSettingsManager>();
+        services.AddSingleton<WorkspaceManager>();
 
         services.AddSingleton<OpenAiTokenValidator>();
         services.AddSingleton<OpenAiAuthService>();
