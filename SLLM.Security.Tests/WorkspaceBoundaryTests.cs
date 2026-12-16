@@ -1,21 +1,30 @@
 ﻿using SLLM.Core.Security;
+using SLLM.Core.Security.FileSystem;
 using SLLM.Core.Storage;
 using SLLM.Core.Workspaces;
 using SLLM.Core.Workspaces.Models;
 using System.Diagnostics;
-using Xunit;
+using static SLLM.Security.Tests.Helpers.FileSystemTestHelper;
 
 namespace SLLM.Security.Tests;
 
 public sealed class WorkspaceBoundaryTests : IDisposable
 {
-    private readonly WorkspaceBoundary _boundary = new();
+    private readonly IFileSystemInspector _inspector =
+    OperatingSystem.IsWindows()
+        ? new WindowsFileSystemInspector()
+        : OperatingSystem.IsLinux()
+            ? new LinuxFileSystemInspector()
+            : throw new PlatformNotSupportedException();
+
+    private readonly WorkspaceBoundary _boundary;
 
     private readonly string _testRoot;
     private readonly Workspace _workspace;
 
     public WorkspaceBoundaryTests()
     {
+        _boundary = new WorkspaceBoundary(_inspector);
         _testRoot = Path.Combine(
             Path.GetTempPath(),
             $"SLLM-Security-{Guid.NewGuid():N}");
@@ -482,5 +491,154 @@ public sealed class WorkspaceBoundaryTests : IDisposable
         {
             File.Delete(path);
         }
+    }
+
+    [Fact]
+    public void RegularFileWithSingleLink_IsAllowed()
+    {
+        string filePath = Path.Combine(
+            _workspace.RootPath,
+            "regular.txt");
+
+        File.WriteAllText(filePath, "Test");
+
+        var entry = _inspector.Inspect(filePath);
+
+        Assert.NotNull(entry);
+        Assert.True(entry.IsRegularFile);
+        Assert.Equal(1u, entry.HardLinkCount);
+
+        Assert.True(
+            _boundary.IsAllowed(
+                _workspace,
+                "regular.txt"));
+    }
+
+    [Fact]
+    public void InternalHardLinks_AreDenied()
+    {
+        string originalPath = Path.Combine(
+            _workspace.RootPath,
+            "original.txt");
+
+        string linkPath = Path.Combine(
+            _workspace.RootPath,
+            "linked.txt");
+
+        File.WriteAllText(
+            originalPath,
+            "Test");
+
+        CreateHardLink(linkPath, originalPath);
+
+        Assert.False(
+            _boundary.IsAllowed(
+                _workspace,
+                "original.txt"));
+
+        Assert.False(
+            _boundary.IsAllowed(
+                _workspace,
+                "linked.txt"));
+    }
+
+    [Fact]
+    public void RemovingAdditionalHardLink_RestoresAccess()
+    {
+        string originalPath = Path.Combine(
+            _workspace.RootPath,
+            "original.txt");
+
+        string linkPath = Path.Combine(
+            _workspace.RootPath,
+            "linked.txt");
+
+        File.WriteAllText(
+            originalPath,
+            "Test");
+
+        CreateHardLink(linkPath, originalPath);
+
+        Assert.False(
+            _boundary.IsAllowed(
+                _workspace,
+                "original.txt"));
+
+        File.Delete(linkPath);
+
+        var entry = _inspector.Inspect(originalPath);
+
+        Assert.NotNull(entry);
+        Assert.Equal(1u, entry.HardLinkCount);
+
+        Assert.True(
+            _boundary.IsAllowed(
+                _workspace,
+                "original.txt"));
+    }
+
+    [Fact]
+    public void MissingFile_ReturnsNull()
+    {
+        string path = Path.Combine(
+            _workspace.RootPath,
+            "missing.txt");
+
+        Assert.Null(_inspector.Inspect(path));
+
+        Assert.True(
+            _boundary.IsAllowed(
+                _workspace,
+                "missing.txt"));
+    }
+
+    [Fact]
+    public void ExistingDirectory_IsAllowed()
+    {
+        string directory = Path.Combine(
+            _workspace.RootPath,
+            "src");
+
+        Directory.CreateDirectory(directory);
+
+        var entry = _inspector.Inspect(directory);
+
+        Assert.NotNull(entry);
+        Assert.True(entry.IsDirectory);
+        Assert.False(entry.IsRegularFile);
+
+        Assert.True(
+            _boundary.IsAllowed(
+                _workspace,
+                "src"));
+    }
+
+    [Fact]
+    public void HardLinkToExternalFile_IsDenied()
+    {
+        string outsideFile = Path.Combine(
+            _testRoot,
+            "private.txt");
+
+        File.WriteAllText(
+            outsideFile,
+            "Fake secret");
+
+        string linkPath = Path.Combine(
+            _workspace.RootPath,
+            "linked.txt");
+
+        CreateHardLink(linkPath, outsideFile);
+
+        var entry = _inspector.Inspect(linkPath);
+
+        Assert.NotNull(entry);
+        Assert.True(entry.IsRegularFile);
+        Assert.Equal(2u, entry.HardLinkCount);
+
+        Assert.False(
+            _boundary.IsAllowed(
+                _workspace,
+                "linked.txt"));
     }
 }

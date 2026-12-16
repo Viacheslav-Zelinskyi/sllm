@@ -1,4 +1,5 @@
-﻿using SLLM.Core.Storage;
+﻿using SLLM.Core.Security.FileSystem;
+using SLLM.Core.Storage;
 using SLLM.Core.Workspaces.Models;
 
 namespace SLLM.Core.Workspaces;
@@ -227,14 +228,7 @@ public sealed class WorkspaceManager
                     "Invalid temporary workspace path.");
             }
 
-            EnsureNoReparsePoints(expectedPath);
-
-            if (Directory.Exists(expectedPath))
-            {
-                Directory.Delete(
-                    expectedPath,
-                    recursive: true);
-            }
+            SafeDirectoryCleanup.DeleteTemporaryWorkspace(id);
 
             _temporaryWorkspaces.Remove(id);
 

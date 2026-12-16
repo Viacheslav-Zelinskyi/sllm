@@ -1,4 +1,5 @@
 ﻿using SLLM.Core.Configuration;
+using SLLM.Core.Security.FileSystem;
 using SLLM.Core.Storage;
 using SLLM.Core.Workspaces.Models;
 
@@ -6,6 +7,14 @@ namespace SLLM.Core.Security;
 
 public sealed class WorkspaceBoundary
 {
+    private readonly IFileSystemInspector _fileSystemInspector;
+
+    public WorkspaceBoundary(
+        IFileSystemInspector fileSystemInspector)
+    {
+        _fileSystemInspector = fileSystemInspector;
+    }
+
     private static readonly StringComparison PathComparison =
         OperatingSystem.IsWindows()
             ? StringComparison.OrdinalIgnoreCase
@@ -77,6 +86,11 @@ public sealed class WorkspaceBoundary
 
         EnsureNoReparsePoints(fullPath);
 
+        EnsureNoReparsePoints(fullPath);
+
+        ValidateFileSystemEntry(rootPath);
+        ValidateFileSystemEntry(fullPath);
+
         return fullPath;
     }
 
@@ -94,7 +108,9 @@ public sealed class WorkspaceBoundary
             when (exception is IOException
                 or UnauthorizedAccessException
                 or ArgumentException
-                or NotSupportedException)
+                or NotSupportedException
+                or DllNotFoundException
+                or EntryPointNotFoundException)
         {
             return false;
         }
@@ -287,6 +303,41 @@ public sealed class WorkspaceBoundary
             }
 
             current = Path.GetDirectoryName(current);
+        }
+    }
+
+    private void ValidateFileSystemEntry(string path)
+    {
+        var entry = _fileSystemInspector.Inspect(path);
+
+        if (entry == null)
+        {
+            // New files are allowed at validation time.
+            return;
+        }
+
+        if (entry.IsSymbolicLink)
+        {
+            throw new UnauthorizedAccessException(
+                $"Symbolic links and reparse points " +
+                $"are not allowed: {path}");
+        }
+
+        if (entry.IsDirectory)
+        {
+            return;
+        }
+
+        if (!entry.IsRegularFile)
+        {
+            throw new UnauthorizedAccessException(
+                $"Unsupported filesystem object: {path}");
+        }
+
+        if (entry.HardLinkCount != 1)
+        {
+            throw new UnauthorizedAccessException(
+                $"Files must have exactly one hardlink: {path}");
         }
     }
 }
