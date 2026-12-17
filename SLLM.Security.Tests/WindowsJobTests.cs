@@ -77,6 +77,27 @@ public class WindowsJobTests
                 .JobObjectLimitJobMemory);
     }
 
+    [Theory]
+    [InlineData(1, 100u)]
+    [InlineData(25, 2500u)]
+    [InlineData(50, 5000u)]
+    [InlineData(100, 10000u)]
+    public void CreateJob_ConfiguresCpuHardCap(int cpuPercent, uint expectedRate)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        using var job = WindowsJob.Create(
+            new SandboxOptions(Path.GetTempPath(), maxCpuPercent: cpuPercent));
+
+        var information = job.GetCpuRateInformation();
+        Assert.Equal(
+            WindowsJobNative.JobObjectCpuRateControlEnable |
+            WindowsJobNative.JobObjectCpuRateControlHardCap,
+            information.ControlFlags);
+        Assert.Equal(expectedRate, information.CpuRate);
+    }
+
     [Fact]
     public void DisposeJob_TerminatesAssignedProcess()
     {

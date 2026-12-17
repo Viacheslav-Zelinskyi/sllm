@@ -21,6 +21,7 @@ public class SandboxContractTests
             options.MaxMemoryBytes);
 
         Assert.Equal(16, options.MaxProcesses);
+        Assert.Null(options.MaxCpuPercent);
 
         Assert.Equal(
             1024 * 1024,
@@ -78,6 +79,17 @@ public class SandboxContractTests
                 RootPath,
                 maxOutputBytes: 0);
         });
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(101)]
+    public void InvalidCpuLimit_IsRejected(int cpuPercent)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(
+            "maxCpuPercent",
+            () => new SandboxOptions(RootPath, maxCpuPercent: cpuPercent));
     }
 
     [Fact]

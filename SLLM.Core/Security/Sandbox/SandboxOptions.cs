@@ -12,12 +12,15 @@ public sealed class SandboxOptions
 
     public int MaxOutputBytes { get; }
 
+    public int? MaxCpuPercent { get; }
+
     public SandboxOptions(
         string workspacePath,
         TimeSpan? timeout = null,
         long maxMemoryBytes = 512L * 1024 * 1024,
         int maxProcesses = 16,
-        int maxOutputBytes = 1024 * 1024)
+        int maxOutputBytes = 1024 * 1024,
+        int? maxCpuPercent = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(
             workspacePath);
@@ -45,10 +48,19 @@ public sealed class SandboxOptions
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(
             maxOutputBytes);
 
+        if (maxCpuPercent is < 1 or > 100)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(maxCpuPercent),
+                maxCpuPercent,
+                "CPU limit must be between 1 and 100 percent.");
+        }
+
         WorkspacePath = Path.GetFullPath(workspacePath);
         Timeout = executionTimeout;
         MaxMemoryBytes = maxMemoryBytes;
         MaxProcesses = maxProcesses;
         MaxOutputBytes = maxOutputBytes;
+        MaxCpuPercent = maxCpuPercent;
     }
 }

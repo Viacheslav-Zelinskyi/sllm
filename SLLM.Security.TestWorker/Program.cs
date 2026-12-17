@@ -7,6 +7,29 @@ public static class Program
 {
     public static int Main(string[] args)
     {
+        if (args.Length == 2 &&
+            args[0] == "sandbox-probe")
+        {
+            return SandboxProbeOperations.Run(args[1]);
+        }
+
+        if (args.Length == 2 &&
+            args[0] == "hold-sandbox-job")
+        {
+            if (!OperatingSystem.IsWindows())
+                return 2;
+
+            try
+            {
+                return JobCrashProbe.Run(args[1]);
+            }
+            catch (Exception exception)
+            {
+                Console.Error.WriteLine(exception);
+                return 99;
+            }
+        }
+
         if (args.Length != 2 ||
             !Guid.TryParse(args[1], out Guid workspaceId) ||
             workspaceId == Guid.Empty)

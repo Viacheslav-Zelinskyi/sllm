@@ -21,6 +21,11 @@ internal static class WindowsProcessNative
 
     internal const uint JobListAttribute =
         0x0002000D;
+    internal const uint ProcessQueryLimitedInformation =
+    0x00001000;
+
+    internal const uint Synchronize =
+        0x00100000;
 
     internal const uint TokenQuery = 0x0008;
 
@@ -160,4 +165,11 @@ internal static class WindowsProcessNative
         IntPtr information,
         uint informationLength,
         out uint returnLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern SafeProcessHandle OpenProcess(
+    uint desiredAccess,
+    [MarshalAs(UnmanagedType.Bool)]
+    bool inheritHandle,
+    uint processId);
 }

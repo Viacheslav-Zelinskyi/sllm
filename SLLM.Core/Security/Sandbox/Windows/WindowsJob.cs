@@ -74,6 +74,9 @@ internal sealed class WindowsJob : IDisposable
                     Marshal.GetLastWin32Error());
             }
 
+            if (options.MaxCpuPercent is int cpuPercent)
+                ConfigureCpuLimit(handle, cpuPercent);
+
             return new WindowsJob(handle);
         }
         catch
@@ -81,6 +84,26 @@ internal sealed class WindowsJob : IDisposable
             handle.Dispose();
 
             throw;
+        }
+    }
+
+    private static void ConfigureCpuLimit(SafeFileHandle handle, int cpuPercent)
+    {
+        var information = new WindowsJobNative.CpuRateControlInformation
+        {
+            ControlFlags = WindowsJobNative.JobObjectCpuRateControlEnable |
+                WindowsJobNative.JobObjectCpuRateControlHardCap,
+            CpuRate = checked((uint)cpuPercent * 100u)
+        };
+
+        if (!WindowsJobNative.SetCpuRateControlInformation(
+                handle,
+                WindowsJobNative.JobObjectInformationClass.CpuRateControlInformation,
+                ref information,
+                (uint)Marshal.SizeOf<WindowsJobNative.CpuRateControlInformation>()))
+        {
+            int error = Marshal.GetLastWin32Error();
+            throw new Win32Exception(error, $"Failed to set the job CPU hard cap to {cpuPercent}% (Win32 error {error}).");
         }
     }
 
@@ -121,6 +144,23 @@ internal sealed class WindowsJob : IDisposable
         {
             throw new Win32Exception(
                 Marshal.GetLastWin32Error());
+        }
+
+        return information;
+    }
+
+    internal WindowsJobNative.CpuRateControlInformation GetCpuRateInformation()
+    {
+        ObjectDisposedException.ThrowIf(_handle.IsClosed, this);
+
+        if (!WindowsJobNative.QueryCpuRateControlInformation(
+                _handle,
+                WindowsJobNative.JobObjectInformationClass.CpuRateControlInformation,
+                out var information,
+                (uint)Marshal.SizeOf<WindowsJobNative.CpuRateControlInformation>(),
+                out _))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error());
         }
 
         return information;

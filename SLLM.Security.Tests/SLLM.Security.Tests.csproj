@@ -40,5 +40,20 @@
 			SkipUnchangedFiles="true" />
 
 	</Target>
+	
+	<Target Name="CopySandboxWorkerFiles"
+        AfterTargets="Build">
+
+		<ItemGroup>
+			<SandboxWorkerFiles
+				Include="$(MSBuildProjectDirectory)/../SLLM.Security.TestWorker/bin/$(Configuration)/$(TargetFramework)/**/*" />
+		</ItemGroup>
+
+		<Copy
+			SourceFiles="@(SandboxWorkerFiles)"
+			DestinationFiles="@(SandboxWorkerFiles->'$(OutDir)SandboxWorker/%(RecursiveDir)%(Filename)%(Extension)')"
+			SkipUnchangedFiles="true" />
+
+	</Target>
 
 </Project>

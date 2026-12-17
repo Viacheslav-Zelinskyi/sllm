@@ -3,143 +3,156 @@
 ![C#](https://img.shields.io/badge/C%23-14-239120)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-blue)](LICENSE)
 
-# SLLM — Lightweight LLM Harness
+# SLLM
 
-SLLM is a lightweight, modular, and extensible LLM harness built with C# and .NET 10.
+**A lightweight, security-first, provider-independent LLM harness built with C# and .NET.**
 
-The project provides a unified interface for cloud-based and locally hosted language models while maintaining control over conversation history, configuration, credentials, and future agent behavior.
+SLLM is designed around a simple principle: language models are untrusted by default. They should not receive unrestricted access to the user's filesystem, credentials, processes, or network merely because they can generate tool calls.
 
-SLLM is designed with simplicity, transparency, performance, and provider independence in mind.
+Instead of adding security as an optional layer after agent capabilities are implemented, SLLM is building the execution boundaries first.
+
+The goal is a practical, transparent harness for local and cloud models that gives users control over their data, tools, and execution permissions without relying on a heavyweight AI framework.
+
+> Model intelligence is not a security boundary. Permissions must be enforced outside the model.
+
+## Security by Design
+
+SLLM follows a defense-in-depth approach. Credentials, filesystem operations, process execution, workspace lifecycle, and dependency management are treated as separate security concerns.
+
+The harness is intended to remain in control even when a model, tool response, or third-party instruction is untrusted. Security decisions belong to the host and operating system, not to the model's system prompt.
+
+### Credential isolation
+
+- API keys and OAuth tokens are stored separately from JSON configuration.
+- Windows uses Windows Credential Manager; Linux uses Secret Service through libsecret.
+- Provider configuration contains credential references instead of plaintext tokens.
+- ChatGPT authorization uses OAuth with PKCE, callback state validation, ID token validation, and persistent session storage.
+- Unsupported platforms currently have a non-persistent, in-memory credential backend.
+
+OS-backed credential storage reduces the exposure of secrets through configuration files. It does not protect against every process running with the same user privileges. Agent isolation is therefore an independent requirement.
+
+### Workspace boundaries
+
+Filesystem access is designed around explicitly selected workspaces rather than unrestricted access to the user's home directory.
+
+- Persistent project and temporary workspaces.
+- Path traversal and workspace boundary validation.
+- Symbolic link, junction, and reparse point handling.
+- Handle-based filesystem operations to reduce TOCTOU risks.
+- Cross-process workspace leases.
+- Safe temporary workspace cleanup and abandoned workspace recovery.
+- Unregistering a project preserves its files.
+
+These controls are implemented and tested independently of the model. Filesystem helpers are not treated as a substitute for OS-level process isolation.
+
+### OS-backed execution isolation
+
+The Windows sandbox foundation uses native Windows mechanisms:
+
+- Dedicated AppContainer identities.
+- Restricted workspace ACLs and low mandatory integrity labels.
+- Job Objects for process containment and lifecycle management.
+- Suspended worker initialization with the expected container identity and job membership verified before execution.
+- An explicitly constructed child environment without inherited host handles in the test launcher.
+
+Real isolated .NET worker processes are used to test access to synthetic files inside and outside the workspace, including access across container identities and through junctions.
+
+| Security control | Current status |
+|---|---|
+| Workspace boundary and safe cleanup | Implemented and tested |
+| Cross-process workspace leases and recovery | Implemented and tested |
+| Windows AppContainer and Job Object foundations | Implemented and tested |
+| Workspace file read, write, and delete | Integration tested |
+| Protected external file access denial | Integration tested |
+| Cross-container file access denial | Integration tested |
+| Junction access to another protected workspace | Integration tested |
+| Host environment sentinel isolation | Integration tested |
+| TCP loopback access | Behavioral isolation test passed |
+| Complete network isolation | Verification pending |
+| Descendant process containment and resource limits | In development |
+| Production sandbox-backed tool execution | Planned |
+| Linux execution sandbox | Planned |
+
+The Windows sandbox is currently an execution foundation, not a production-ready agent sandbox. A failed loopback connection can reflect either an explicit denial or a timeout; it does not prove complete network isolation. Standard AppContainer processes may also access resources granted to broader application groups.
+
+### Explicit execution permissions
+
+SLLM's planned agent architecture separates conversational capabilities from execution capabilities.
+
+| Mode | Intended permissions |
+|---|---|
+| Chat | Conversation without direct filesystem or process execution |
+| Project Agent | Work within an explicitly registered project |
+| Temporary Agent | Task-scoped workspace with controlled tools and cleanup |
+| System Agent | Future opt-in system automation with explicit approvals by default |
+
+Workspace management is implemented; the agent execution loop and runtime approval policy are not yet integrated.
+
+External MCP servers and already-running applications are separate trust boundaries. Connecting to an MCP server does not automatically make that server sandboxed. SLLM plans to distinguish isolated local execution from external capabilities that require explicit trust and authorization.
+
+### Dependency and supply-chain security
+
+SLLM avoids third-party AI frameworks and favors native .NET and operating-system facilities wherever practical.
+
+The solution enables:
+
+- NuGet vulnerability auditing for direct and transitive dependencies.
+- Reporting of low and higher severity advisories.
+- Build errors for high and critical vulnerability warnings.
+- Package lock files and locked dependency restoration.
+
+These controls reduce supply-chain risk; they cannot eliminate it. Failed advisory-feed requests must not be interpreted as evidence that dependencies are safe.
 
 ## Features
 
-- Interactive command-line interface.
-- Real-time response streaming via Server-Sent Events (SSE).
-- Persistent conversation history using SQLite and Entity Framework Core.
-- Session creation, renaming, deletion, and restoration.
-- Automatic session title generation.
-- Conversation context restoration across application restarts.
-- Generation cancellation using Ctrl+C.
-- Preservation of partially generated responses.
-- Dynamic provider management and model selection.
-- Persistent active model selection.
-- Provider-independent conversation history and model switching.
-- Type-safe JSON configuration and reusable JSON file storage.
-- Embedded, template-driven provider configuration.
-- Native Google Gemini API integration.
-- OpenAI-compatible Chat Completions API integration.
-- ChatGPT subscription authentication through Sign in with ChatGPT.
-- OAuth authorization with PKCE, dynamic client registration, and ID token validation.
-- Persistent OAuth sessions and automatic access token refresh implementation.
-- ChatGPT model discovery and model catalog persistence.
-- OpenAI Responses API streaming with ChatGPT subscription authorization.
-- Operating system-backed credential storage.
-- Modular command system and dependency injection.
-- No third-party AI frameworks.
+- Interactive CLI with streaming responses, Markdown rendering, reasoning summaries, and cancellation via Ctrl+C.
+- Persistent conversation history, session restoration, and preservation of interrupted responses.
+- Dynamic provider management, model switching, and persistent model selection.
+- Native Gemini integration, OpenAI-compatible streaming, and ChatGPT subscription authentication.
+- Typed generation events, configurable reasoning effort, and persistent per-model options.
+- Token usage, cached and reasoning tokens, TTFT, TTFA, total latency, and output-rate metrics when supported by the provider.
+- Embedded provider templates and editable, typed JSON configuration.
+- Secure credential storage and workspace management.
+
+Reasoning summaries are provider-supplied and may be unavailable even when reasoning tokens are reported. Generation timings are client-observed, not direct measurements of internal model prefill or token generation.
 
 ## Provider Support
 
 | Provider | Status |
 |---|---|
 | Google Gemini | Implemented and tested |
-| ChatGPT (subscription) | Implemented and tested via Responses API |
-| OpenAI (API key) | Planned |
-| OpenAI Codex | Planned |
-| Anthropic | Planned |
-| OpenAI-compatible servers | Implemented; verified against a mock server |
-| OpenRouter | Template available; live integration pending verification |
-| DeepSeek | Template available; live integration pending verification |
-| Groq | Template available; live integration pending verification |
-| Mistral AI | Template available; live integration pending verification |
-| xAI | Template available; live integration pending verification |
-| Alibaba Qwen | Template available; live integration pending verification |
-| llama.cpp | Template available; live integration pending verification |
-| Ollama | Template available; live integration pending verification |
-| LM Studio | Template available; live integration pending verification |
-| vLLM | Template available; live integration pending verification |
+| ChatGPT subscription | Implemented and tested via Responses API |
+| OpenAI-compatible Chat Completions | Implemented; tested against a mock SSE server |
+| OpenRouter, DeepSeek, Groq, Mistral, xAI, Qwen | Templates available; live verification pending |
+| llama.cpp, Ollama, LM Studio, vLLM | Templates available; live verification pending |
+| OpenAI API key, Codex, Anthropic | Planned |
 
-OpenAI-compatible providers can use the shared Chat Completions client when their configuration and API behavior are compatible. Individual provider compatibility and live local inference have not yet been verified.
+Compatible servers can use the shared Chat Completions client, subject to their API behavior. Live local inference has not yet been verified.
 
-ChatGPT subscription access uses OAuth authorization and is subject to account eligibility, available models, and subscription usage limits. It does not require a separate OpenAI API key.
-
-## Architecture
-
-SLLM separates application logic from presentation, allowing the same core functionality to be reused by different user interfaces.
-
-```text
-SLLM/
-├── SLLM.Cli/
-│   ├── Application/
-│   ├── Commands/
-│   ├── Extensions/
-│   ├── Models/
-│   └── Presentation/
-├── SLLM.Core/
-│   ├── Authentication/
-│   │   └── OpenAI/
-│   ├── Clients/
-│   ├── Configuration/
-│   │   ├── Defaults/
-│   │   └── Templates/
-│   │       └── Providers/
-│   ├── Extensions/
-│   ├── Factories/
-│   ├── Interfaces/
-│   ├── Models/
-│   ├── Services/
-│   └── Storage/
-└── SLLM.slnx
-```
-
-### Core Components
-
-| Component | Responsibility |
-|---|---|
-| ChatService | Conversation orchestration and response streaming |
-| SessionManager | Persistent session and message management |
-| ProviderManager | Provider configuration management |
-| ModelManager | Active model and client management, persistent model selection |
-| LlmClientFactory | Dynamic LLM client creation |
-| ProviderTemplateService | Embedded provider template discovery and loading |
-| JsonFileStore&lt;T&gt; | Reusable, type-safe JSON configuration persistence |
-| ICredentialStore | Platform-independent credential storage contract |
-| ILlmClient | Provider-independent LLM client contract |
-| GeminiClient | Native Gemini API integration |
-| OpenAiCompatibleClient | OpenAI-compatible Chat Completions streaming |
-| OpenAiResponsesClient | Responses API streaming with ChatGPT authorization |
-| Pkce | PKCE verifier and challenge generation |
-| OAuthCallbackListener | Local OAuth callback handling |
-| OpenAiAuthService | ChatGPT authorization, token exchange, and refresh |
-| OpenAiTokenValidator | Cryptographic ID token and identity validation |
-| OpenAiTokenStore | Persistent OAuth session storage |
-| OpenAiModelService | ChatGPT model catalog discovery |
+ChatGPT subscription authorization is subject to account eligibility, available models, and usage limits. Model discovery and catalog persistence are implemented; automatic catalog synchronization during provider setup remains pending.
 
 ## Getting Started
 
 ### Requirements
 
-- .NET 10 SDK.
-- Windows or Linux for persistent OS-backed credential storage.
-- At least one supported inference source: a Gemini API key, an eligible ChatGPT account, or an OpenAI-compatible server.
-- A web browser for ChatGPT authorization.
-- On Linux, libsecret and a compatible Secret Service provider for persistent credentials.
+- .NET 10 SDK
+- A supported inference source: Gemini API key, eligible ChatGPT account, or compatible server
+- Browser for ChatGPT authorization
+- For persistent credentials on Linux: libsecret and a compatible Secret Service provider
 
-Windows credential storage has been verified. Linux credential storage is implemented but has not yet been verified in an end-to-end test.
+Windows credential storage has been verified. Linux credential storage is implemented but awaits end-to-end verification.
 
-### Build
-
-```bash
-dotnet restore
-dotnet build
-```
-
-### Run
+### Build and run
 
 ```bash
+dotnet restore --locked-mode
+dotnet build --no-restore
 dotnet run --project SLLM.Cli
 ```
 
-### Configure Google Gemini
+### Configure a provider
+
+Google Gemini:
 
 ```text
 You: /provider add gemini
@@ -148,13 +161,9 @@ Provider 'gemini' added.
 
 You: /models
 You: /model gemini gemini-3.5-flash-lite
-Active model: gemini-3.5-flash-lite
-
-You: Hello!
-Assistant: Hello! How can I help you today?
 ```
 
-### Configure ChatGPT
+ChatGPT subscription:
 
 ```text
 You: /provider add openai-chatgpt chatgpt
@@ -163,29 +172,9 @@ ChatGPT authorization successful.
 Provider 'chatgpt' added.
 ```
 
-Sign in through the browser and grant SLLM permission to use your ChatGPT subscription limits.
+Authorize in your browser. Once the model catalog has been populated, select an available model through `/models` and `/model`.
 
-The model discovery service retrieves and stores the available model catalog. In the current development version, catalog retrieval has been tested through an explicit initialization call; automatic synchronization during provider setup and a dedicated refresh command are still pending.
-
-Once the catalog has been populated:
-
-```text
-You: /models
-You: /model chatgpt gpt-6.2-sol
-Active model: gpt-6.2-sol
-
-You: /new
-Session created: New chat
-
-You: Привіт! Напиши коротке привітання українською.
-Assistant: Привіт! Бажаю тобі гарного дня й приємних несподіванок!
-```
-
-Model availability depends on the authenticated account and may change over time.
-
-### Configure an OpenAI-Compatible Server
-
-Start an inference server that exposes an OpenAI-compatible Chat Completions endpoint.
+OpenAI-compatible server:
 
 ```text
 You: /provider add openai-compatible local
@@ -194,184 +183,124 @@ Base URL [http://127.0.0.1:8080/v1/]:
 Model ID to add, Enter to finish []: your-model-id
 Model ID to add, Enter to finish []:
 API key:
-Provider 'local' added.
 
 You: /model local your-model-id
 ```
 
-Use the actual model identifier and base URL provided by your server. Supply an API key only if required. The shared client has been verified against a mock SSE server; live inference server testing remains pending.
+Use your server's actual endpoint and model identifier. Provide an API key only when required.
 
-## Available Commands
+### CLI commands
 
-| Command | Description |
+| Command | Purpose |
 |---|---|
-| `/help` | Display available commands |
-| `/clear` | Clear the terminal |
-| `/exit` | Exit the application |
-| `/new` | Create a new session |
-| `/sessions` | List saved sessions |
-| `/resume <id>` | Restore an existing session |
-| `/rename <title>` | Rename the active session |
-| `/delete <id>` | Delete a session |
-| `/providers` | List configured providers |
-| `/provider templates` | List available provider templates |
-| `/provider add <templateId> [providerId]` | Add a provider |
-| `/provider edit <providerId>` | Edit a provider |
-| `/provider remove <providerId>` | Remove a provider |
-| `/models` | List configured models |
-| `/model` | Display the active model |
-| `/model <providerId> <modelId>` | Select an active model |
+| `/help` | Show available commands |
+| `/clear`, `/exit` | Clear terminal or exit |
+| `/new`, `/sessions` | Create or list sessions |
+| `/resume <id>` | Restore a session |
+| `/rename <title>`, `/delete <id>` | Manage sessions |
+| `/providers`, `/provider templates` | List providers or templates |
+| `/provider add <templateId> [providerId]` | Add provider |
+| `/provider edit <providerId>` | Edit provider |
+| `/provider remove <providerId>` | Remove provider |
+| `/models`, `/model` | List models or display active model |
+| `/model <providerId> <modelId>` | Select model |
+| `/effort`, `/effort <level>` | Inspect or set model reasoning effort |
+| `/workspace add` | Register a project workspace |
 
-## Configuration
+Use `/help` for the current build's complete command list.
 
-Application data is stored in the operating system's local application data directory.
+## Architecture
 
-On Windows:
+The core is independent of the CLI and designed for reuse by future interfaces. Provider adapters translate model-specific protocols into a shared event contract. Execution security belongs to the core, not the presentation layer.
+
+```text
+SLLM/
+├── SLLM.Cli/                 Interactive terminal
+├── SLLM.Core/                Providers, storage, workspaces, security
+├── SLLM.Security.Tests/      Security regression and integration tests
+├── SLLM.Security.TestWorker/ External process test fixture
+├── Directory.Build.props     Shared dependency security policy
+└── SLLM.slnx
+```
+
+Built with C# 14, .NET 10, EF Core, SQLite, System.Text.Json, HttpClient, SSE, dependency injection, native OS APIs, and xUnit.
+
+### Local data
+
+On Windows, SLLM uses:
 
 ```text
 %LOCALAPPDATA%/SLLM/
 ├── providers.json
 ├── settings.json
-└── session.db
+├── session.db
+└── temp/
+    └── workspaces/
 ```
 
-### Provider Configuration
+Provider configuration, application settings, and conversation history remain locally managed and editable. Credentials are stored separately. Settings include the active model, installation identifier, and model-specific generation options.
 
-`providers.json` contains connection settings, model identifiers, capabilities, reasoning effort metadata, and credential references.
+## Testing
 
-Provider templates define default configuration values, authentication requirements, and editable fields used by the user interface. Templates are embedded into the core assembly and discovered automatically.
+Security tests include real-process integration checks, not only unit tests of path validation and permission helpers.
 
-### Application Settings
+| Latest reported run | Passed | Failed |
+|---|---:|---:|
+| Full suite before the latest isolation expansion | 142 | 0 |
+| Windows sandbox isolation suite | 11 | 0 |
 
-`settings.json` stores persistent application settings, including the installation identifier used by ChatGPT authorization and the last selected model.
+The expected current full suite size is 147 tests; a fresh full-suite run is needed to confirm that count. Platform capabilities and prerequisites affect test coverage.
 
-```json
-{
-  "HostId": "urn:uuid:00000000-0000-0000-0000-000000000000",
-  "LastSelectedModel": {
-    "ProviderId": "chatgpt",
-    "ModelId": "gpt-6.2-sol"
-  }
-}
+```powershell
+dotnet restore --locked-mode
+dotnet list package --include-transitive --vulnerable
+dotnet build --no-restore
+dotnet test --no-build --no-restore
 ```
 
-The host identifier above is illustrative. SLLM generates its own identifier when needed.
+Focused isolation tests:
 
-Users retain control over their configuration and can modify JSON files manually. Configuration files are managed through a reusable typed JSON store with temporary-file replacement on save.
-
-## Credential Management
-
-API keys and authentication tokens are stored separately from provider and application configuration files.
-
-SLLM uses a dedicated `ICredentialStore` abstraction with platform-specific implementations:
-
-| Platform | Credential backend | Status |
-|---|---|---|
-| Windows | Windows Credential Manager | Implemented and verified |
-| Linux | Secret Service via libsecret | Implemented; verification pending |
-| Other platforms | In-memory fallback | Non-persistent |
-
-ChatGPT OAuth access tokens, refresh tokens, ID tokens, and session metadata are stored as separate credential records. Configuration files contain only credential references.
-
-ChatGPT authentication uses PKCE, callback state validation, cryptographic ID token validation, and scope validation. Access token refresh is implemented, but refresh rotation and expiration handling still require end-to-end testing.
-
-Credential storage does not provide a sandbox against other processes running with the same user privileges. OAuth credential updates currently span multiple records, so crash-safe token rotation and cross-process synchronization remain future work. Removing a provider removes its associated local credentials; server-side OAuth revocation is not yet implemented.
-
-## Design Principles
-
-- **Provider independence** — avoid unnecessary dependency on a single model provider.
-- **Simplicity** — prefer readable and maintainable solutions over excessive abstraction.
-- **User control** — keep configuration transparent and editable.
-- **Security by design** — separate credentials from application configuration and build toward explicit agent permissions.
-- **Extensibility** — support new providers and interfaces without rewriting core functionality.
-- **Local-first** — keep conversation history and application configuration under the user's control.
-- **Minimal dependencies** — prefer standard .NET capabilities over heavyweight frameworks.
-
-## Technology Stack
-
-- C# 14
-- .NET 10
-- ASP.NET Core (standalone mock inference test server)
-- Entity Framework Core
-- SQLite
-- Microsoft.Extensions.DependencyInjection
-- System.Text.Json
-- HttpClient
-- HttpListener
-- System.Net.ServerSentEvents
-- Microsoft.IdentityModel.JsonWebTokens
-- Microsoft.IdentityModel.Protocols.OpenIdConnect
-- Windows Credential Manager (WinCred)
-- libsecret / Secret Service
-- OAuth 2.0, PKCE, and OpenID Connect
+```powershell
+dotnet test --no-restore --filter FullyQualifiedName~WindowsSandboxIsolationTests
+```
 
 ## Roadmap
 
-### Infrastructure
+### Execution and security
 
-- [x] Modular core architecture
-- [x] Command-line interface
-- [x] Persistent conversation history
-- [x] Streaming and cancellation
-- [x] Provider templates
-- [x] Dynamic provider management
-- [x] Dynamic model selection
-- [x] Persistent secure credential storage (Windows verified)
-- [x] Persistent application settings
-- [x] Reusable typed JSON storage
-- [ ] Linux credential storage verification
-- [ ] Crash-safe credential updates and cross-process synchronization
-- [ ] Provider error handling and retry policies
-- [ ] Automated tests
+- [x] OS-backed credential storage (Windows verified)
+- [x] Workspace boundaries, temporary workspace lifecycle, leases, and recovery
+- [x] Windows AppContainer and Job Object foundations
+- [x] Real-process filesystem and cross-container isolation tests
+- [x] Dependency auditing and package lock files
+- [ ] Descendant process isolation and resource limits
+- [ ] Comprehensive network isolation verification
+- [ ] Production Windows sandbox executor
+- [ ] Linux sandbox and credential integration verification
+- [ ] Runtime permissions, approval flows, and security audit logging
+- [ ] Crash-safe OAuth credential updates, refresh verification, and revocation
 
-### Model Integration
+### Models and agent capabilities
 
-- [x] Gemini API integration
-- [x] OpenAI-compatible client (mock server verified)
-- [x] ChatGPT authentication with OAuth and PKCE
-- [x] Dynamic OAuth client registration
-- [x] ID token validation and persistent OAuth sessions
-- [x] OpenAI Responses API with ChatGPT subscription authorization
-- [x] ChatGPT model discovery and catalog persistence
-- [x] Automatic access token refresh implementation
-- [ ] End-to-end token refresh and rotation verification
-- [ ] Reuse existing OAuth client registrations during reauthorization
-- [ ] OAuth logout and server-side token revocation
-- [ ] Automatic model catalog synchronization and refresh command
-- [ ] Generalized model discovery for other providers
-- [ ] Live local inference server integration testing
-- [ ] OpenAI API key authentication
-- [ ] Anthropic API
-- [ ] Codex integration
-- [ ] Typed generation events
-- [ ] Configurable reasoning effort
-- [ ] Token usage statistics
-- [ ] Time to first token and generation speed metrics
-
-### Agent Capabilities
-
-- [ ] System prompts
-- [ ] Generation presets
-- [ ] Tool calling
-- [ ] Permission management
-- [ ] Agent execution loop
-- [ ] Hooks and event interception
-- [ ] Skills
-- [ ] Context management
-- [ ] Retrieval-augmented generation (RAG)
-- [ ] Model Context Protocol (MCP)
-- [ ] Multimodal input
-- [ ] Desktop interface
+- [x] Gemini, ChatGPT subscription, and OpenAI-compatible streaming
+- [x] Typed generation events, reasoning effort, rendering, and metrics
+- [ ] Additional providers, automatic model synchronization, and retry policies
+- [ ] Tool calling and sandbox-backed agent execution loop
+- [ ] Agent profiles, system prompts, skills, and hooks
+- [ ] MCP integration with explicit trust boundaries
+- [ ] Intelligent context management, persistent agent knowledge, and RAG
+- [ ] Multimodal input and desktop interface
+- [ ] Opt-in system automation
 
 ## Project Status
 
 **Early development — v0.3.0**
 
-SLLM currently provides a working persistent conversational interface with native Gemini integration, an OpenAI-compatible streaming client verified against a mock server, and working ChatGPT subscription authentication and text generation through the Responses API.
+SLLM currently provides a persistent conversational interface, multiple inference protocols, secure credential management, workspace infrastructure, and a tested Windows sandbox foundation.
 
-Provider management, model selection, conversation storage, and credential handling are implemented. ChatGPT model discovery and secure credential persistence have been verified on Windows. Additional integration testing, OAuth lifecycle hardening, and provider error handling remain in progress.
+The next development milestone is to harden process execution, complete sandbox integration, and implement the Linux backend before exposing general-purpose agent tools.
 
-The long-term goal is to build a lightweight, general-purpose LLM harness capable of running both local and cloud-based models without sacrificing user control, transparency, or maintainability.
+Security by design is an architectural commitment, not a claim that the current development build is free of vulnerabilities or safe for arbitrary untrusted code.
 
 ---
 

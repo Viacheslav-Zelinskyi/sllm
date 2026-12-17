@@ -14,9 +14,21 @@ internal static class WindowsJobNative
     internal const uint JobObjectLimitKillOnJobClose =
         0x00002000;
 
+    internal const uint JobObjectCpuRateControlEnable = 0x00000001;
+
+    internal const uint JobObjectCpuRateControlHardCap = 0x00000004;
+
     internal enum JobObjectInformationClass
     {
-        ExtendedLimitInformation = 9
+        ExtendedLimitInformation = 9,
+        CpuRateControlInformation = 15
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct CpuRateControlInformation
+    {
+        public uint ControlFlags;
+        public uint CpuRate;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -101,6 +113,31 @@ internal static class WindowsJobNative
         SafeFileHandle job,
         JobObjectInformationClass informationClass,
         out ExtendedLimitInformation information,
+        uint informationLength,
+        out uint returnLength);
+
+    [DllImport(
+        "kernel32.dll",
+        EntryPoint = "SetInformationJobObject",
+        ExactSpelling = true,
+        SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool SetCpuRateControlInformation(
+        SafeFileHandle job,
+        JobObjectInformationClass informationClass,
+        ref CpuRateControlInformation information,
+        uint informationLength);
+
+    [DllImport(
+        "kernel32.dll",
+        EntryPoint = "QueryInformationJobObject",
+        ExactSpelling = true,
+        SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool QueryCpuRateControlInformation(
+        SafeFileHandle job,
+        JobObjectInformationClass informationClass,
+        out CpuRateControlInformation information,
         uint informationLength,
         out uint returnLength);
 
