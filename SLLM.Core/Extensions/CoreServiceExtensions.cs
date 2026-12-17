@@ -50,6 +50,7 @@ public static class CoreServiceExtensions
         services.AddSingleton<ProviderTemplateService>();
         services.AddSingleton<GenerationSettingsManager>();
         services.AddSingleton<WorkspaceManager>();
+        services.AddSingleton<TemporaryWorkspaceRecovery>();
 
         services.AddSingleton<IFileSystemInspector>(_ =>
         {

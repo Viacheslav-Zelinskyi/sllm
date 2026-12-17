@@ -24,6 +24,23 @@ internal sealed class WorkspaceLease : IDisposable
 
     public static WorkspaceLease Acquire(Guid workspaceId)
     {
+        return AcquireInternal(
+            workspaceId,
+            FileMode.OpenOrCreate);
+    }
+
+    public static WorkspaceLease AcquireExisting(
+        Guid workspaceId)
+    {
+        return AcquireInternal(
+            workspaceId,
+            FileMode.Open);
+    }
+
+    private static WorkspaceLease AcquireInternal(
+        Guid workspaceId,
+        FileMode mode)
+    {
         if (workspaceId == Guid.Empty)
         {
             throw new ArgumentException(
@@ -43,7 +60,7 @@ internal sealed class WorkspaceLease : IDisposable
 
         var stream = new FileStream(
             lockPath,
-            FileMode.OpenOrCreate,
+            mode,
             FileAccess.ReadWrite,
             FileShare.None);
 

@@ -126,6 +126,36 @@ public sealed class WorkspaceLeaseTests : IDisposable
         Assert.True(File.Exists(_lockPath));
     }
 
+    [Fact]
+    public void AcquireExisting_MissingFile_IsRejected()
+    {
+        Assert.False(File.Exists(_lockPath));
+
+        Assert.Throws<FileNotFoundException>(() =>
+        {
+            using var lease =
+                WorkspaceLease.AcquireExisting(
+                    _workspaceId);
+        });
+
+        Assert.False(File.Exists(_lockPath));
+    }
+
+    [Fact]
+    public void AcquireExisting_ReleasedLease_IsAllowed()
+    {
+        using (var lease =
+               WorkspaceLease.Acquire(_workspaceId))
+        {
+        }
+
+        using var recoveredLease =
+            WorkspaceLease.AcquireExisting(
+                _workspaceId);
+
+        Assert.True(recoveredLease.IsHeld);
+    }
+
     public void Dispose()
     {
         // Unique test-owned file.
