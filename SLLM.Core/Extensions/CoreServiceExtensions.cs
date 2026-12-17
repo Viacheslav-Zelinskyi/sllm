@@ -6,6 +6,7 @@ using SLLM.Core.Factories;
 using SLLM.Core.Interfaces;
 using SLLM.Core.Security;
 using SLLM.Core.Security.FileSystem;
+using SLLM.Core.Security.Sandbox;
 using SLLM.Core.Services;
 using SLLM.Core.Storage;
 using SLLM.Core.Workspaces;
@@ -70,6 +71,7 @@ public static class CoreServiceExtensions
         });
 
         services.AddSingleton<WorkspaceBoundary>();
+        services.AddSingleton<SandboxFactory>();
 
         services.AddSingleton<OpenAiTokenValidator>();
         services.AddSingleton<OpenAiAuthService>();
