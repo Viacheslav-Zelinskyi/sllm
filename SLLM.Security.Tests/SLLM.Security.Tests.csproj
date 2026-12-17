@@ -20,6 +20,25 @@
 
   <ItemGroup>
     <ProjectReference Include="..\SLLM.Core\SLLM.Core.csproj" />
+    <ProjectReference Include="..\SLLM.Security.TestWorker\SLLM.Security.TestWorker.csproj" />
   </ItemGroup>
+
+	<Target Name="CopySecurityTestWorkerFiles"
+        AfterTargets="Build">
+
+		<ItemGroup>
+			<SecurityTestWorkerFiles
+				Include="$(MSBuildProjectDirectory)/../SLLM.Security.TestWorker/bin/$(Configuration)/$(TargetFramework)/SLLM.Security.TestWorker.runtimeconfig.json" />
+
+			<SecurityTestWorkerFiles
+				Include="$(MSBuildProjectDirectory)/../SLLM.Security.TestWorker/bin/$(Configuration)/$(TargetFramework)/SLLM.Security.TestWorker.deps.json" />
+		</ItemGroup>
+
+		<Copy
+			SourceFiles="@(SecurityTestWorkerFiles)"
+			DestinationFolder="$(OutDir)"
+			SkipUnchangedFiles="true" />
+
+	</Target>
 
 </Project>

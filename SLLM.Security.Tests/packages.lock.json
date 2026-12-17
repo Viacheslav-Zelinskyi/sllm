@@ -393,6 +393,12 @@
           "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
           "Microsoft.IdentityModel.Protocols.OpenIdConnect": "[8.25.0, )"
         }
+      },
+      "sllm.security.testworker": {
+        "type": "Project",
+        "dependencies": {
+          "SLLM.Core": "[1.0.0, )"
+        }
       }
     }
   }
