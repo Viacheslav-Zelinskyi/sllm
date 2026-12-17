@@ -12,6 +12,9 @@ public sealed class WorkspaceManager
     private readonly Dictionary<Guid, Workspace>
         _temporaryWorkspaces = new();
 
+    private readonly Dictionary<Guid, WorkspaceLease>
+        _workspaceLeases = new();
+
     public Workspace? ActiveWorkspace
     {
         get
@@ -177,26 +180,41 @@ public sealed class WorkspaceManager
 
             EnsureNoReparsePoints(rootPath);
 
-            if (Directory.Exists(rootPath) ||
-                File.Exists(rootPath))
+            var lease = WorkspaceLease.Acquire(id);
+
+            try
             {
-                throw new IOException(
-                    "Temporary workspace already exists.");
+                if (Directory.Exists(rootPath) ||
+                    File.Exists(rootPath))
+                {
+                    throw new IOException(
+                        "Temporary workspace already exists.");
+                }
+
+                Directory.CreateDirectory(rootPath);
+
+                var workspace = new Workspace
+                {
+                    Id = id,
+                    Name = $"Temporary {id:N}",
+                    RootPath = rootPath,
+                    Kind = WorkspaceKind.Temporary
+                };
+
+                _temporaryWorkspaces.Add(id, workspace);
+                _workspaceLeases.Add(id, lease);
+
+                return workspace;
             }
-
-            Directory.CreateDirectory(rootPath);
-
-            var workspace = new Workspace
+            catch
             {
-                Id = id,
-                Name = $"Temporary {id:N}",
-                RootPath = rootPath,
-                Kind = WorkspaceKind.Temporary
-            };
+                _temporaryWorkspaces.Remove(id);
+                _workspaceLeases.Remove(id);
 
-            _temporaryWorkspaces.Add(id, workspace);
+                lease.Dispose();
 
-            return workspace;
+                throw;
+            }
         }
     }
 
@@ -216,6 +234,14 @@ public sealed class WorkspaceManager
                     "Cannot delete a persistent workspace.");
             }
 
+            if (!_workspaceLeases.TryGetValue(
+                    id, out var lease) ||
+                !lease.IsHeld)
+            {
+                throw new UnauthorizedAccessException(
+                    "Temporary workspace lease is not held.");
+            }
+
             string expectedPath =
                 GetTemporaryWorkspacePath(id);
 
@@ -231,6 +257,9 @@ public sealed class WorkspaceManager
             SafeDirectoryCleanup.DeleteTemporaryWorkspace(id);
 
             _temporaryWorkspaces.Remove(id);
+            _workspaceLeases.Remove(id);
+
+            lease.Dispose();
 
             return true;
         }

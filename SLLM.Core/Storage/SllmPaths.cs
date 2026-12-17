@@ -29,12 +29,16 @@ public static class SllmPaths
     public static string TemporaryWorkspacesDirectory =>
         Path.Combine(TempDirectory, "workspaces");
 
+    public static string WorkspaceLeasesDirectory =>
+        Path.Combine(TempDirectory, "leases");
+
     public static void Initialize()
     {
         Directory.CreateDirectory(DataDirectory);
         Directory.CreateDirectory(AgentsDirectory);
         Directory.CreateDirectory(WorkspacesDirectory);
         Directory.CreateDirectory(TemporaryWorkspacesDirectory);
+        Directory.CreateDirectory(WorkspaceLeasesDirectory);
     }
 }
 
