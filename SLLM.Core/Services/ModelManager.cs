@@ -93,5 +93,9 @@ public class ModelManager
         ActiveClient = null;
         ActiveProviderId = null;
         ActiveModelId = null;
+        
+        var settings = _settingsStore.Load();
+        settings.LastSelectedModel = null;
+        _settingsStore.Save(settings);
     }
 }

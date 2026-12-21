@@ -9,6 +9,9 @@ using SLLM.Core.Security.FileSystem;
 using SLLM.Core.Security.Sandbox;
 using SLLM.Core.Services;
 using SLLM.Core.Storage;
+using SLLM.Core.Tools.BuiltIn;
+using SLLM.Core.Tools.Interfaces;
+using SLLM.Core.Tools.Services;
 using SLLM.Core.Workspaces;
 
 namespace SLLM.Core.Extensions;
@@ -85,6 +88,10 @@ public static class CoreServiceExtensions
             new JsonFileStore<AppSettings>(
                 SllmPaths.SettingsFile));
 
+        services.AddSingleton<ITool, ReadFileTool>();
+        services.AddSingleton<ToolRegistry>();
+        services.AddSingleton<ToolExecutor>();
+
         return services;
     }
 
@@ -92,7 +99,7 @@ public static class CoreServiceExtensions
         this IServiceProvider serviceProvider)
     {
         var settingsStore = serviceProvider
-       .GetRequiredService<JsonFileStore<AppSettings>>();
+            .GetRequiredService<JsonFileStore<AppSettings>>();
 
         var settings = settingsStore.Load();
 

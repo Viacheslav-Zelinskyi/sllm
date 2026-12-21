@@ -1,4 +1,5 @@
 ﻿using SLLM.Cli.Commands.Interfaces;
+using SLLM.Cli.Models;
 using SLLM.Cli.Rendering;
 using SLLM.Core.Workspaces;
 using SLLM.Core.Workspaces.Models;
@@ -9,6 +10,7 @@ public sealed class WorkspaceCommand : ICliCommand
 {
     private readonly WorkspaceManager _workspaceManager;
     private readonly ConsoleRenderer _console;
+    private readonly CliState _state;
 
     public string Name => "/workspace";
 
@@ -17,10 +19,12 @@ public sealed class WorkspaceCommand : ICliCommand
 
     public WorkspaceCommand(
         WorkspaceManager workspaceManager,
-        ConsoleRenderer console)
+        ConsoleRenderer console,
+        CliState state)
     {
         _workspaceManager = workspaceManager;
         _console = console;
+        _state = state;
     }
 
     public Task ExecuteAsync(string[] args)
@@ -192,6 +196,8 @@ public sealed class WorkspaceCommand : ICliCommand
                 name, path)
             : _workspaceManager.RegisterWorkspace(
                 name, path);
+
+        _state.ActiveWorkspaceId = workspace.Id;
 
         _console.WriteMessage(
             $"Workspace registered: {workspace.Name}");

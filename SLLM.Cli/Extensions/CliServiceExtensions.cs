@@ -35,7 +35,8 @@ public static class CliServiceExtensions
         services.AddSingleton<ICliCommand, ModelsCommand>();
         services.AddSingleton<ICliCommand, EffortCommand>();
         services.AddSingleton<ICliCommand, WorkspaceCommand>();
-
+        services.AddSingleton<ICliCommand, ToolCommand>();
+        
         return services;
     }
 }
