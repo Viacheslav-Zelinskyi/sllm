@@ -1,6 +1,7 @@
 ﻿using SLLM.Cli.Commands.Interfaces;
 using SLLM.Cli.Models;
 using SLLM.Cli.Rendering;
+using SLLM.Core.Services;
 using SLLM.Core.Workspaces;
 using SLLM.Core.Workspaces.Models;
 
@@ -11,6 +12,7 @@ public sealed class WorkspaceCommand : ICliCommand
     private readonly WorkspaceManager _workspaceManager;
     private readonly ConsoleRenderer _console;
     private readonly CliState _state;
+    private readonly SessionManager _sessions;
 
     public string Name => "/workspace";
 
@@ -20,11 +22,13 @@ public sealed class WorkspaceCommand : ICliCommand
     public WorkspaceCommand(
         WorkspaceManager workspaceManager,
         ConsoleRenderer console,
-        CliState state)
+        CliState state,
+        SessionManager sessions)
     {
         _workspaceManager = workspaceManager;
         _console = console;
         _state = state;
+        _sessions = sessions;
     }
 
     public Task ExecuteAsync(string[] args)
@@ -137,9 +141,30 @@ public sealed class WorkspaceCommand : ICliCommand
 
     private void AddWorkspace(bool create)
     {
-        Console.Write("Workspace name: ");
+        if (!create && _console.Display is { } display)
+        {
+            if (display.PickFolder() is not { } folder)
+                return;
 
-        string? name = Console.ReadLine();
+            string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var existing = _workspaceManager.GetWorkspaces().FirstOrDefault(w => string.Equals(w.RootPath, root, comparison));
+            if (existing is not null)
+            {
+                OpenWorkspace(existing.Id.ToString());
+                return;
+            }
+
+            string folderName = Path.GetFileName(root);
+            if (!_console.Confirm($"Register and open this folder?\n{root}"))
+                return;
+
+            var registered = _workspaceManager.RegisterWorkspace(folderName.Length == 0 ? root : folderName, root);
+            OpenWorkspace(registered.Id.ToString());
+            return;
+        }
+
+        string? name = _console.Prompt("Workspace name: ");
 
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -149,9 +174,7 @@ public sealed class WorkspaceCommand : ICliCommand
             return;
         }
 
-        Console.Write("Workspace path: ");
-
-        string? path = Console.ReadLine();
+        string? path = _console.Prompt("Workspace path: ");
 
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -179,12 +202,7 @@ public sealed class WorkspaceCommand : ICliCommand
         _console.WriteMessage(
             $"Path: {path}");
 
-        Console.Write(
-            create
-                ? "Create workspace? [y/N]: "
-                : "Register workspace? [y/N]: ");
-
-        if (!ReadConfirmation())
+        if (!_console.Confirm($"{(create ? "Create" : "Register")} workspace '{name.Trim()}' at {path}?"))
         {
             _console.WriteMessage("Canceled.");
 
@@ -197,17 +215,13 @@ public sealed class WorkspaceCommand : ICliCommand
             : _workspaceManager.RegisterWorkspace(
                 name, path);
 
-        _state.ActiveWorkspaceId = workspace.Id;
-
         _console.WriteMessage(
             $"Workspace registered: {workspace.Name}");
 
         _console.WriteMessage(
             $"ID: {workspace.Id}");
 
-        Console.Write("Open workspace now? [y/N]: ");
-
-        if (ReadConfirmation())
+        if (_console.Confirm("Open workspace now?"))
         {
             OpenWorkspace(workspace.Id.ToString());
         }
@@ -220,6 +234,18 @@ public sealed class WorkspaceCommand : ICliCommand
 
         var workspace =
             _workspaceManager.OpenWorkspace(id);
+        try
+        {
+            if (_state.ActiveSessionId is { } sessionId)
+                _sessions.SetWorkspace(sessionId, workspace.Id);
+        }
+        catch
+        {
+            _workspaceManager.CloseWorkspace();
+            _state.ActiveWorkspaceId = null;
+            throw;
+        }
+        _state.ActiveWorkspaceId = workspace.Id;
 
         _console.WriteMessage(
             $"Workspace opened: {workspace.Name}");
@@ -227,15 +253,10 @@ public sealed class WorkspaceCommand : ICliCommand
 
     private void CloseWorkspace()
     {
-        if (_workspaceManager.ActiveWorkspace == null)
-        {
-            _console.WriteMessage(
-                "No active workspace.");
-
-            return;
-        }
-
         _workspaceManager.CloseWorkspace();
+        _state.ActiveWorkspaceId = null;
+        if (_state.ActiveSessionId is { } sessionId)
+            _sessions.SetWorkspace(sessionId, null);
 
         _console.WriteMessage(
             "Workspace closed.");
@@ -264,10 +285,7 @@ public sealed class WorkspaceCommand : ICliCommand
             "Only registration will be removed. " +
             "Project files will not be deleted.");
 
-        Console.Write(
-            "Remove workspace registration? [y/N]: ");
-
-        if (!ReadConfirmation())
+        if (!_console.Confirm($"Remove registration for '{workspace.Name}'? Project files will not be deleted."))
         {
             _console.WriteMessage("Canceled.");
 
@@ -276,6 +294,7 @@ public sealed class WorkspaceCommand : ICliCommand
 
         if (_workspaceManager.UnregisterWorkspace(id))
         {
+            _state.ActiveWorkspaceId = _workspaceManager.ActiveWorkspace?.Id;
             _console.WriteMessage(
                 "Workspace registration removed.");
         }
@@ -314,16 +333,6 @@ public sealed class WorkspaceCommand : ICliCommand
             "Invalid workspace ID.");
 
         return false;
-    }
-
-    private static bool ReadConfirmation()
-    {
-        string? answer = Console.ReadLine()?.Trim();
-
-        return string.Equals(
-            answer,
-            "y",
-            StringComparison.OrdinalIgnoreCase);
     }
 
     private void ShowHelp()

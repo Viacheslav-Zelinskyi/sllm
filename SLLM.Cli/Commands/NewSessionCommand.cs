@@ -31,7 +31,7 @@ public class NewSessionCommand : ICliCommand
             ? string.Join(" ", args)
             : "New chat";
 
-        var session = _sessionManager.CreateSession(title);
+        var session = _sessionManager.CreateSession(title, _state.ActiveWorkspaceId);
 
         _state.ActiveSessionId = session.Id;
 

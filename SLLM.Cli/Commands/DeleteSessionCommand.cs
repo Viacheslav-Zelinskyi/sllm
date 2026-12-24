@@ -35,6 +35,12 @@ public class DeleteSessionCommand : ICliCommand
             return Task.CompletedTask;
         }
 
+        if (!_renderer.Confirm($"Delete session {id} permanently?"))
+        {
+            _renderer.WriteMessage("Canceled.");
+            return Task.CompletedTask;
+        }
+
         if (!_sessionManager.DeleteSession(id))
         {
             _renderer.WriteError("Session not found.");

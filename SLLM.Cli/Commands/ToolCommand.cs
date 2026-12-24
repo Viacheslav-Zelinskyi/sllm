@@ -4,7 +4,6 @@ using SLLM.Cli.Commands.Interfaces;
 using SLLM.Cli.Models;
 using SLLM.Cli.Rendering;
 using SLLM.Core.Tools.Models;
-using SLLM.Core.Tools.Models;
 using SLLM.Core.Tools.Services;
 
 namespace SLLM.Cli.Commands;
@@ -79,7 +78,7 @@ public sealed class ToolCommand : ICliCommand
             WorkspaceId: _state.ActiveWorkspaceId);
 
         using var cancellationSource =
-            new CancellationTokenSource();
+            CancellationTokenSource.CreateLinkedTokenSource(_renderer.CommandCancellation);
 
         ConsoleCancelEventHandler cancelHandler = (_, e) =>
         {
@@ -87,7 +86,9 @@ public sealed class ToolCommand : ICliCommand
             cancellationSource.Cancel();
         };
 
-        Console.CancelKeyPress += cancelHandler;
+        bool plain = _renderer.Display == null;
+        if (plain)
+            Console.CancelKeyPress += cancelHandler;
 
         var stopwatch = Stopwatch.StartNew();
 
@@ -101,10 +102,14 @@ public sealed class ToolCommand : ICliCommand
 
             stopwatch.Stop();
 
-            if (result.Success)
+            if (_renderer.Display is { } display)
+            {
+                display.ToolResult(call.Name, result.Success);
+            }
+            else if (result.Success)
             {
                 _renderer.WriteMessage(
-                    SanitizeTerminalOutput(result.Content));
+                    result.Content);
             }
             else
             {
@@ -124,7 +129,8 @@ public sealed class ToolCommand : ICliCommand
         }
         finally
         {
-            Console.CancelKeyPress -= cancelHandler;
+            if (plain)
+                Console.CancelKeyPress -= cancelHandler;
         }
     }
 
@@ -142,12 +148,4 @@ public sealed class ToolCommand : ICliCommand
         }
     }
 
-    private static string SanitizeTerminalOutput(string text)
-    {
-        return new string(
-            text.Where(character =>
-                !char.IsControl(character) ||
-                character is '\n' or '\t')
-            .ToArray());
-    }
 }

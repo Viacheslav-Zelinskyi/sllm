@@ -176,7 +176,8 @@ public class ProviderCommand : ICliCommand
             return;
         }
 
-        if (!_providerManager.RemoveProvider(providerId))
+        if (!_renderer.Confirm($"Remove provider '{providerId}' and its stored credentials?") ||
+            !_providerManager.RemoveProvider(providerId))
         {
             return;
         }
@@ -276,7 +277,7 @@ public class ProviderCommand : ICliCommand
                 "Opening ChatGPT authorization...");
 
             provider.CredentialId =
-                await _openAiAuthService.AuthorizeAsync();
+                await _openAiAuthService.AuthorizeAsync(_renderer.CommandCancellation);
 
             _renderer.WriteMessage(
                 "ChatGPT authorization successful.");

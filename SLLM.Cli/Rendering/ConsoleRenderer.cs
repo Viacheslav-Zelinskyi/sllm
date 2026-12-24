@@ -6,6 +6,27 @@ namespace SLLM.Cli.Rendering;
 
 public class ConsoleRenderer
 {
+    internal ICommandDisplay? Display { get; set; }
+    internal CancellationToken CommandCancellation => Display?.CancellationToken ?? CancellationToken.None;
+
+    internal string? Prompt(string label)
+    {
+        if (Display is { } display)
+            return display.Prompt(label);
+
+        Console.Write(TerminalText.Safe(label));
+        return Console.ReadLine();
+    }
+
+    internal bool Confirm(string label)
+    {
+        if (Display is { } display)
+            return display.Confirm(label);
+
+        return string.Equals(Prompt($"{label} [y/N]: ")?.Trim(), "y",
+            StringComparison.OrdinalIgnoreCase);
+    }
+
     public string? ReadPrompt()
     {
         Console.ForegroundColor = ConsoleColor.Cyan;
@@ -16,6 +37,10 @@ public class ConsoleRenderer
     }
     public void WriteChatMessage(ChatMessage message)
     {
+        // The TUI loads persisted messages directly rather than duplicating /resume output.
+        if (Display != null)
+            return;
+
         Console.ForegroundColor = message.Role switch
         {
             MessageRole.User => ConsoleColor.Cyan,
@@ -28,7 +53,7 @@ public class ConsoleRenderer
         Console.Write($"{message.Role}: ");
         Console.ResetColor();
 
-        Console.WriteLine(message.Content);
+        Console.WriteLine(TerminalText.Safe(message.Content));
 
         if (message.IsIncomplete)
         {
@@ -38,11 +63,22 @@ public class ConsoleRenderer
 
     public void WriteMessage(string message)
     {
-        Console.WriteLine(message);
+        message = TerminalText.Safe(message);
+        if (Display is { } display)
+            display.Write(message);
+        else
+            Console.WriteLine(message);
     }
 
     public void WriteError(string message)
     {
+        message = TerminalText.Safe(message);
+        if (Display is { } display)
+        {
+            display.Write($"Error: {message}");
+            return;
+        }
+
         Console.ForegroundColor = ConsoleColor.Red;
         Console.WriteLine(message);
         Console.ResetColor();
@@ -50,6 +86,13 @@ public class ConsoleRenderer
 
     public void WriteWarning(string message)
     {
+        message = TerminalText.Safe(message);
+        if (Display is { } display)
+        {
+            display.Write($"Warning: {message}");
+            return;
+        }
+
         Console.ForegroundColor = ConsoleColor.Yellow;
         Console.WriteLine(message);
         Console.ResetColor();
@@ -57,11 +100,17 @@ public class ConsoleRenderer
 
     public void Clear()
     {
-        Console.Clear();
+        if (Display is { } display)
+            display.Clear();
+        else if (!Console.IsOutputRedirected)
+            Console.Clear();
     }
 
     public string ReadSecret(string prompt)
     {
+        if (Display is { } display)
+            return display.Prompt(prompt, secret: true) ?? throw new OperationCanceledException();
+
         if (Console.IsInputRedirected)
         {
             throw new InvalidOperationException(
@@ -108,6 +157,12 @@ public class ConsoleRenderer
     string label,
     string defaultValue = "")
     {
+        if (Display is { } display)
+        {
+            var answer = display.Prompt(label, defaultValue) ?? throw new OperationCanceledException();
+            return string.IsNullOrWhiteSpace(answer) ? defaultValue : answer.Trim();
+        }
+
         Console.Write($"{label} [{defaultValue}]: ");
 
         var value = Console.ReadLine();
@@ -119,6 +174,11 @@ public class ConsoleRenderer
 
     public void WriteUsage(UsageEvent usage)
     {
+        if (Display != null)
+        {
+            WriteMessage($"Tokens · input {usage.InputTokens} · output {usage.OutputTokens} · reasoning {usage.ReasoningTokens} · cached {usage.CachedInputTokens}");
+            return;
+        }
         var previousColor = Console.ForegroundColor;
 
         try
@@ -143,6 +203,13 @@ public class ConsoleRenderer
         string text,
         ConsoleColor color)
     {
+        text = TerminalText.Safe(text);
+        if (Display != null)
+        {
+            WriteMessage(text);
+            return;
+        }
+
         var previousColor = Console.ForegroundColor;
 
         try

@@ -8,6 +8,8 @@ public class CommandRouter
     private readonly Dictionary<string, ICliCommand> _commands;
     private readonly ConsoleRenderer _renderer;
 
+    internal IEnumerable<ICliCommand> Commands => _commands.Values;
+
     public CommandRouter(
         IEnumerable<ICliCommand> commands,
         ConsoleRenderer renderer)

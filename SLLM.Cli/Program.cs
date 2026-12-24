@@ -18,4 +18,5 @@ serviceProvider.InitializeCore();
 
 var app = serviceProvider.GetRequiredService<ConsoleApp>();
 
-await app.RunAsync();
+if (TerminalMode.UsePlain(args) || !serviceProvider.GetRequiredService<TuiApp>().TryRun())
+    await app.RunAsync();

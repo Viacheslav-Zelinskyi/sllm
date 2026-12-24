@@ -102,8 +102,12 @@ public class GeminiClient : IToolCallingClient
                 body.Tools = null;
 
             var pending = body.Tools != null ? new ToolRound() : null;
+            if (execute != null)
+                yield return new ModelIterationStartedEvent(round + 1);
             await foreach (var llmEvent in StreamAsync(body, pending, cancellationToken))
             {
+                if (execute != null && llmEvent is GenerationCompletedEvent completed)
+                    yield return new ModelIterationFinishedEvent(completed.Reason);
                 if (llmEvent is not GenerationCompletedEvent || pending?.Calls.Count is not > 0)
                     yield return llmEvent;
             }

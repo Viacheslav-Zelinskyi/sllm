@@ -69,7 +69,7 @@ Real isolated .NET worker processes are used to test access to synthetic files i
 | Host environment sentinel isolation | Integration tested |
 | TCP loopback access | Behavioral isolation test passed |
 | Complete network isolation | Verification pending |
-| Descendant process containment and resource limits | In development |
+| Windows descendant process containment, resource limits, and execution timeouts | Integration tested |
 | Production sandbox-backed tool execution | Planned |
 | Linux execution sandbox | Planned |
 
@@ -86,7 +86,7 @@ SLLM's planned agent architecture separates conversational capabilities from exe
 | Temporary Agent | Task-scoped workspace with controlled tools and cleanup |
 | System Agent | Future opt-in system automation with explicit approvals by default |
 
-Workspace management is implemented; the agent execution loop and runtime approval policy are not yet integrated.
+Chat already supports a limited set of built-in workspace file tools on Windows. General-purpose sandbox-backed agent execution and runtime approvals are not yet integrated.
 
 External MCP servers and already-running applications are separate trust boundaries. Connecting to an MCP server does not automatically make that server sandboxed. SLLM plans to distinguish isolated local execution from external capabilities that require explicit trust and authorization.
 
@@ -105,8 +105,8 @@ These controls reduce supply-chain risk; they cannot eliminate it. Failed adviso
 
 ## Features
 
-- Interactive CLI with streaming responses, Markdown rendering, reasoning summaries, and cancellation via Ctrl+C.
-- Persistent conversation history, session restoration, and preservation of interrupted responses.
+- Interactive TUI with streaming Markdown, collapsible execution traces, and a plain CLI fallback.
+- Persistent conversation history and per-session workspace selection, with preservation of interrupted responses.
 - Dynamic provider management, model switching, and persistent model selection.
 - Native Gemini integration, OpenAI-compatible streaming, and ChatGPT subscription authentication.
 - Typed generation events, configurable reasoning effort, and persistent per-model options.
@@ -149,6 +149,14 @@ dotnet restore --locked-mode
 dotnet build --no-restore
 dotnet run --project SLLM.Cli
 ```
+
+Interactive terminals open the TUI by default. **Enter** sends; use **Ctrl+J** for a newline. **Shift+Enter** and **Alt+Enter** also insert a newline when the terminal reports the modifier distinctly. Legacy terminals may send plain Enter for Shift+Enter; use Ctrl+J in that case. **Tab/Shift+Tab** navigate the transcript, composer, and model/provider/workspace selectors. **F1** opens Commands, **F2** Sessions, **F3** Models and providers, and **F4** Workspaces. Type to filter a picker, then use the arrow keys and **Enter** to select. **Page Up/Down** or the mouse wheel scroll the conversation; returning to the bottom resumes automatic following. **Esc** closes a dialog or cancels the current operation. **Ctrl+C** cancels active generation and is left to the control for copying when idle. **Ctrl+N** starts a new chat draft, and **Ctrl+Q** quits. Slash commands still work in the composer.
+
+In a new draft, choose a workspace before sending the first message. Use **F4** (or the composer’s **Workspace** selector) to open a registered workspace, browse for an existing folder, create a folder, or choose **No workspace**. A session saves its workspace selection and restores it on resume. Changing the workspace in an existing session updates that session only. Older sessions start unbound; if a saved workspace is no longer available, the session opens without it.
+
+Assistant replies render Markdown independently of the inline execution trace, which collapses when the turn finishes. Click a trace or entry, or use **Up/Down** in the transcript to move between them and **F5** to expand or collapse. **F6** toggles the activity log. The trace shows model rounds, reported token counts, and actual tool outcomes and errors. Raw arguments, arbitrary result bodies, and thinking contents are withheld. For newly created text files, the redacted diff shows line counts, green additions, and a red `--- /dev/null` header; there are no deleted lines. No file is reopened to produce the preview. Recent traces are available when switching sessions in the same process; older sessions have no synthetic trace.
+
+Use `dotnet run --project SLLM.Cli -- --plain` for the original line-oriented CLI. Redirected streams and unsupported terminals also use plain mode.
 
 ### Configure a provider
 
@@ -195,7 +203,7 @@ Use your server's actual endpoint and model identifier. Provide an API key only 
 |---|---|
 | `/help` | Show available commands |
 | `/clear`, `/exit` | Clear terminal or exit |
-| `/new`, `/sessions` | Create or list sessions |
+| `/new`, `/sessions` | Start a new chat draft or list saved sessions |
 | `/resume <id>` | Restore a session |
 | `/rename <title>`, `/delete <id>` | Manage sessions |
 | `/providers`, `/provider templates` | List providers or templates |
@@ -205,17 +213,18 @@ Use your server's actual endpoint and model identifier. Provide an API key only 
 | `/models`, `/model` | List models or display active model |
 | `/model <providerId> <modelId>` | Select model |
 | `/effort`, `/effort <level>` | Inspect or set model reasoning effort |
-| `/workspace add` | Register a project workspace |
+| `/workspace add`, `/workspace create` | Register an existing folder or create and register a new one |
+| `/workspace open <id>`, `/workspace close` | Select or clear the workspace for the current chat |
 
 Use `/help` for the current build's complete command list.
 
-### Reading workspace files in chat
+### Workspace file tools in chat
 
-On Windows, chat can offer `read_file` to the selected model when an active workspace is open, the built-in tool is registered, and the model is configured with `"Capabilities": { "Tools": true }` in its `providers.json` model entry. Use `/workspace open <id>` to activate a registered workspace or `/workspace close` to stop offering the tool on subsequent turns.
+On Windows, chat can offer the built-in `read_file` and `create_file` tools when the active workspace matches the session's saved workspace and the model is configured with `"Capabilities": { "Tools": true }` in its `providers.json` model entry. Use `/workspace open <id>` to select a registered workspace or `/workspace close` to stop offering file tools on subsequent turns.
 
 Supported provider types are `ChatGPT` (account sign-in through Responses), `Gemini` (Google API key through native GenerateContent), and `OpenAICompatible` (streamed Chat Completions). To use Gemini's OpenAI-compatible endpoint instead of the native provider, set the `OpenAICompatible` base URL to `https://generativelanguage.googleapis.com/v1beta/openai/` and configure a Gemini API key. The selected model and endpoint must support function calling.
 
-The tool accepts relative paths and reads UTF-8 text files up to 64 KiB through the existing workspace access checks. The model can request a read without a separate confirmation. **Successful reads send file contents to the configured provider** as part of the current chat turn. Only enable this capability with a provider and workspace whose contents you are willing to share.
+`read_file` accepts relative paths and reads UTF-8 text files up to 64 KiB. `create_file` creates a new file without overwriting an existing one. Both use the workspace access checks and can run without separate confirmation. **Successful reads send file contents to the configured provider** as part of the current chat turn. Only enable this capability with a provider and workspace whose contents you are willing to share.
 
 ## Architecture
 
@@ -252,12 +261,12 @@ Provider configuration, application settings, and conversation history remain lo
 
 Security tests include real-process integration checks, not only unit tests of path validation and permission helpers.
 
-| Latest reported run | Passed | Failed |
+| Windows verification run | Passed | Failed |
 |---|---:|---:|
-| Full suite before the latest isolation expansion | 142 | 0 |
-| Windows sandbox isolation suite | 11 | 0 |
+| Full suite | 179 | 12 |
+| Focused session workspace and chat file tool tests | 20 | 0 |
 
-The expected current full suite size is 147 tests; a fresh full-suite run is needed to confirm that count. Platform capabilities and prerequisites affect test coverage.
+All 12 failures in the full run occurred because Windows denied symbolic-link creation. To run those tests, enable Windows Developer Mode or use an account with permission to create symbolic links.
 
 ```powershell
 dotnet restore --locked-mode
@@ -281,7 +290,7 @@ dotnet test --no-restore --filter FullyQualifiedName~WindowsSandboxIsolationTest
 - [x] Windows AppContainer and Job Object foundations
 - [x] Real-process filesystem and cross-container isolation tests
 - [x] Dependency auditing and package lock files
-- [ ] Descendant process isolation and resource limits
+- [x] Windows descendant containment, process and memory limits, CPU caps, execution timeouts, and shared output quotas
 - [ ] Comprehensive network isolation verification
 - [ ] Production Windows sandbox executor
 - [ ] Linux sandbox and credential integration verification
@@ -293,20 +302,28 @@ dotnet test --no-restore --filter FullyQualifiedName~WindowsSandboxIsolationTest
 - [x] Gemini, ChatGPT subscription, and OpenAI-compatible streaming
 - [x] Typed generation events, reasoning effort, rendering, and metrics
 - [ ] Additional providers, automatic model synchronization, and retry policies
-- [ ] Tool calling and sandbox-backed agent execution loop
+- [x] Provider tool calling with workspace-scoped `read_file` and `create_file` on Windows
+- [ ] General-purpose sandbox-backed agent execution loop
 - [ ] Agent profiles, system prompts, skills, and hooks
 - [ ] MCP integration with explicit trust boundaries
 - [ ] Intelligent context management, persistent agent knowledge, and RAG
 - [ ] Multimodal input and desktop interface
 - [ ] Opt-in system automation
 
+### Terminal experience
+
+- [x] Interactive TUI with model, provider, session, and workspace pickers; plain CLI fallback
+- [x] Workspace selection before the first message and per-session restoration on resume
+- [x] Expandable execution traces and color-coded, redacted file creation previews
+- [ ] Verified before/after previews for file edits and deletions
+
 ## Project Status
 
 **Early development — v0.3.0**
 
-SLLM currently provides a persistent conversational interface, multiple inference protocols, secure credential management, workspace infrastructure, and a tested Windows sandbox foundation.
+SLLM currently provides a terminal chat interface, persistent sessions with workspace selection, workspace-scoped file tools, multiple inference protocols, secure credential management, and a tested Windows sandbox foundation.
 
-The next development milestone is to harden process execution, complete sandbox integration, and implement the Linux backend before exposing general-purpose agent tools.
+The next execution milestone is to integrate a production Windows sandbox executor and runtime approvals before exposing general-purpose agent tools. Linux execution isolation remains planned.
 
 Security by design is an architectural commitment, not a claim that the current development build is free of vulnerabilities or safe for arbitrary untrusted code.
 

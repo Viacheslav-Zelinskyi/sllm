@@ -89,6 +89,8 @@ public class OpenAiCompatibleClient : IToolCallingClient
 
         for (int round = 0; ; round++)
         {
+            if (execute != null)
+                yield return new ModelIterationStartedEvent(round + 1);
             // The last request lets the model answer without requesting more reads.
             if (round == MaxToolRounds)
             {
@@ -98,10 +100,10 @@ public class OpenAiCompatibleClient : IToolCallingClient
             var pending = body.Tools != null ? new ToolRound() : null;
             await foreach (var llmEvent in StreamAsync(body, pending, cancellationToken))
             {
+                if (execute != null && llmEvent is GenerationCompletedEvent completed)
+                    yield return new ModelIterationFinishedEvent(completed.Reason);
                 if (llmEvent is not GenerationCompletedEvent || pending?.ShouldContinue != true)
-                {
                     yield return llmEvent;
-                }
             }
 
             if (pending?.ShouldContinue != true)

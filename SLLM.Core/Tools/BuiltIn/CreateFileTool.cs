@@ -1,6 +1,7 @@
 ﻿using System.ComponentModel;
 using System.Text;
 using System.Text.Json;
+using SLLM.Core.Models.Events;
 using SLLM.Core.Security;
 using SLLM.Core.Security.FileSystem;
 using SLLM.Core.Tools.Models;
@@ -154,7 +155,7 @@ public sealed class CreateFileTool(WorkspaceManager workspaceManager) : ITool
                     : Array.Empty<byte>(),
                 cancellationToken);
 
-            return ToolResult.Ok("File Created");
+            return ToolResult.Ok("File Created") with { FileChange = ObserveCreation(path, content ?? "") };
         }
         catch (EncoderFallbackException)
         {
@@ -190,5 +191,17 @@ public sealed class CreateFileTool(WorkspaceManager workspaceManager) : ITool
                 "create_failed",
                 "The requested file could not be created.");
         }
+    }
+
+    internal static FileChangeObservation ObserveCreation(string path, string content)
+    {
+        // Count exactly what was passed to the successful UTF-8 writer. Do not
+        // reopen the file or retain arbitrary content in an execution trace.
+        if (content.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t')))
+            return new(path, FileChangeKind.Created, FilePreviewKind.Binary, null, null);
+
+        bool noFinalNewline = content.Length > 0 && content[^1] != '\n';
+        int lines = content.Count(c => c == '\n') + (noFinalNewline ? 1 : 0);
+        return new(path, FileChangeKind.Created, FilePreviewKind.Text, lines, 0, noFinalNewline);
     }
 }

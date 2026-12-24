@@ -137,8 +137,12 @@ public sealed class OpenAiResponsesClient : IToolCallingClient
                 body.Remove("tools");
 
             var pending = body.ContainsKey("tools") ? new ToolRound() : null;
+            if (execute != null)
+                yield return new ModelIterationStartedEvent(round + 1);
             await foreach (var llmEvent in StreamAsync(body, accessToken, pending, cancellationToken))
             {
+                if (execute != null && llmEvent is GenerationCompletedEvent completed)
+                    yield return new ModelIterationFinishedEvent(completed.Reason);
                 if (llmEvent is not GenerationCompletedEvent || pending?.Calls.Length is not > 0)
                     yield return llmEvent;
             }

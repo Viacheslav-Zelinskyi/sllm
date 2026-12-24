@@ -13,7 +13,7 @@ public class SessionManager
         _factory = factory;
     }
 
-    public ChatSession CreateSession(string title = "New chat")
+    public ChatSession CreateSession(string title = "New chat", Guid? workspaceId = null)
     {
         using var db = _factory.CreateDbContext();
 
@@ -23,6 +23,7 @@ public class SessionManager
         {
             Id = Guid.NewGuid(),
             Title = title,
+            WorkspaceId = workspaceId,
             CreatedAt = now,
             UpdatedAt = now
         };
@@ -38,6 +39,13 @@ public class SessionManager
         using var db = _factory.CreateDbContext();
 
         return db.Sessions.Find(id);
+    }
+
+    public void SetWorkspace(Guid sessionId, Guid? workspaceId)
+    {
+        using var db = _factory.CreateDbContext();
+        db.Sessions.Where(s => s.Id == sessionId)
+            .ExecuteUpdate(setters => setters.SetProperty(s => s.WorkspaceId, workspaceId));
     }
 
     public IReadOnlyList<ChatSession> GetSessions()

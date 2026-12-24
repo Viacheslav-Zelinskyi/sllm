@@ -71,29 +71,29 @@ public class ConsoleApp
                 continue;
             }
 
-            if (_modelManager.ActiveClient == null)
-            {
-                _consoleRenderer.WriteWarning(
-                    "No active model. Use /models and /model.");
-
-                continue;
-            }
-
-            if (_state.ActiveSessionId == null)
-            {
-                var session = _sessionManager.CreateSession(
-                    SessionManager.GenerateTitle(prompt));
-
-                _state.ActiveSessionId = session.Id;
-            }
-
-            await GenerateAnswerAsync(
-                _state.ActiveSessionId.Value,
-                prompt);
+            if (PrepareChat(prompt) is { } sessionId)
+                await GenerateAnswerAsync(sessionId, prompt);
         }
 
         _consoleRenderer.WriteMessage("\nHave a nice day!");
     }
+
+    internal Guid? PrepareChat(string prompt)
+    {
+        if (_modelManager.ActiveClient == null)
+        {
+            _consoleRenderer.WriteWarning("No active model. Use /models and /model.");
+            return null;
+        }
+
+        return _state.ActiveSessionId ??= _sessionManager.CreateSession(
+            SessionManager.GenerateTitle(prompt), _state.ActiveWorkspaceId).Id;
+    }
+
+    internal IAsyncEnumerable<LlmEvent> StreamChat(Guid sessionId, string prompt, CancellationToken token,
+        Action<ExecutionEvent>? observeExecution = null)
+        => _chatService.SendMessageAsync(sessionId, prompt, _generationSettings.GetOptions(
+            _modelManager.ActiveProviderId!, _modelManager.ActiveModelId!), token, observeExecution: observeExecution);
 
     private async Task GenerateAnswerAsync(
      Guid sessionId,
@@ -115,10 +115,6 @@ public class ConsoleApp
         GenerationFinishReason finishReason =
             GenerationFinishReason.Unknown;
 
-        var options = _generationSettings.GetOptions(
-            _modelManager.ActiveProviderId!,
-            _modelManager.ActiveModelId!);
-
         var timer = new GenerationTimer();
 
         bool hasVisibleOutput = false;
@@ -133,11 +129,7 @@ public class ConsoleApp
             try
             {
                 await foreach (var llmEvent in
-                    _chatService.SendMessageAsync(
-                        sessionId,
-                        prompt,
-                        options,
-                        cancellationSource.Token))
+                    StreamChat(sessionId, prompt, cancellationSource.Token))
                 {
                     timer.Observe(llmEvent);
 

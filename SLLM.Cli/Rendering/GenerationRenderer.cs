@@ -31,13 +31,13 @@ public sealed class GenerationRenderer
         {
             case ReasoningDeltaEvent reasoning:
 
-                RenderReasoning(reasoning.Text);
+                RenderReasoning(TerminalText.Safe(reasoning.Text));
 
                 break;
 
             case TextDeltaEvent text:
 
-                RenderAnswer(text.Text);
+                RenderAnswer(TerminalText.Safe(text.Text));
 
                 break;
         }

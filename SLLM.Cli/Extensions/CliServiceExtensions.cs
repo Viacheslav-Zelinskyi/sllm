@@ -15,6 +15,7 @@ public static class CliServiceExtensions
         services.AddSingleton<CliState>();
         services.AddSingleton<ConsoleRenderer>();
         services.AddSingleton<ConsoleApp>();
+        services.AddSingleton<TuiApp>();
         services.AddSingleton<CommandRouter>();
         services.AddSingleton<GenerationRenderer>();
         services.AddSingleton<MarkdownRenderer>();

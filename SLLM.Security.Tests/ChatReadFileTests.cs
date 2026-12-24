@@ -22,6 +22,84 @@ public sealed class ChatReadFileTests : IDisposable
     private Guid? _workspaceId;
 
     [Fact]
+    public async Task ExecutionObservations_ReportActualCreationAndFailureWithoutChangingProviderHistory()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        string workspace = OpenWorkspace();
+        const string content = "private marker\r\nlast line";
+        string arguments = JsonSerializer.Serialize(new { path = "created.txt", content });
+        using var provider = new StreamingProvider(Sse(JsonSerializer.Serialize(new
+        {
+            choices = new[] { new { delta = new { tool_calls = new[]
+            {
+                Call(0), Call(1)
+            } }, finish_reason = "tool_calls" } }
+        })), Answer);
+        using var http = new HttpClient(provider);
+        var execution = new List<ExecutionEvent>();
+
+        var stream = await SendAsync(http, toolsEnabled: true, registerTool: false,
+            additionalTool: new CreateFileTool(_workspaces), observeExecution: execution.Add);
+
+        Assert.DoesNotContain(stream, e => e is ExecutionEvent);
+        Assert.Collection(execution,
+            e => Assert.NotEqual(Guid.Empty, Assert.IsType<TurnStartedEvent>(e).UserMessageId),
+            e => Assert.Equal(1, Assert.IsType<ModelIterationStartedEvent>(e).Number),
+            e => Assert.Equal(GenerationFinishReason.ToolCall, Assert.IsType<ModelIterationFinishedEvent>(e).Reason),
+            e => CheckTool(e, 1, ToolExecutionState.Running),
+            e =>
+            {
+                var result = CheckTool(e, 1, ToolExecutionState.Succeeded);
+                Assert.Equal(new FileChangeObservation("created.txt", FileChangeKind.Created, FilePreviewKind.Text, 2, 0, true), result.FileChange);
+                Assert.Equal("File Created", result.Message);
+            },
+            e => CheckTool(e, 2, ToolExecutionState.Running),
+            e =>
+            {
+                var result = CheckTool(e, 2, ToolExecutionState.Failed);
+                Assert.Equal("file_already_exists", result.ErrorCode);
+                Assert.Null(result.FileChange);
+            },
+            e => Assert.Equal(2, Assert.IsType<ModelIterationStartedEvent>(e).Number),
+            e => Assert.Equal(GenerationFinishReason.Stop, Assert.IsType<ModelIterationFinishedEvent>(e).Reason));
+
+        Assert.Equal(content, File.ReadAllText(Path.Combine(workspace, "created.txt")));
+        var messages = provider.Requests[1].GetProperty("messages");
+        Assert.False(ReadResult(messages[2], "call_0").TryGetProperty("fileChange", out _));
+        Assert.DoesNotContain(content, string.Join(" ", execution));
+
+        object Call(int index) => new
+        {
+            index, id = $"call_{index}", type = "function",
+            function = new { name = CreateFileTool.ToolName, arguments }
+        };
+
+        static ToolExecutionEvent CheckTool(ExecutionEvent value, int number, ToolExecutionState state)
+        {
+            var tool = Assert.IsType<ToolExecutionEvent>(value);
+            Assert.Equal(number, tool.Number);
+            Assert.Equal(state, tool.State);
+            return tool;
+        }
+    }
+
+    [Theory]
+    [InlineData("", 0, false)]
+    [InlineData("x\n", 1, false)]
+    [InlineData("\n\n", 2, false)]
+    [InlineData("x\r\ny", 2, true)]
+    [InlineData("\0binary", null, false)]
+    public void FileCreationPreview_RecordsLinesAndBinaryWithoutKeepingContent(string content, int? lines, bool noFinalNewline)
+    {
+        var preview = CreateFileTool.ObserveCreation("test.txt", content);
+        Assert.Equal(lines is null ? FilePreviewKind.Binary : FilePreviewKind.Text, preview.Preview);
+        Assert.Equal(lines, preview.AddedLines);
+        Assert.Equal(noFinalNewline, preview.MissingFinalNewline);
+    }
+
+    [Fact]
     public async Task InterleavedCalls_ReturnAllowedAndDeniedResultsWithMatchingIds()
     {
         if (!OperatingSystem.IsWindows())
@@ -248,8 +326,21 @@ public sealed class ChatReadFileTests : IDisposable
         return path;
     }
 
+    [Fact]
+    public async Task ChatDoesNotOfferToolsWhenActiveWorkspaceDiffersFromSessionBinding()
+    {
+        OpenWorkspace();
+        using var provider = new StreamingProvider(Answer);
+        using var http = new HttpClient(provider);
+
+        await SendAsync(http, toolsEnabled: true, workspaceOverride: Guid.NewGuid());
+
+        Assert.False(Assert.Single(provider.Requests).TryGetProperty("tools", out _));
+    }
+
     private async Task<List<LlmEvent>> SendAsync(HttpClient http, bool toolsEnabled, bool registerTool = true,
-        ProviderType type = ProviderType.OpenAICompatible)
+        ProviderType type = ProviderType.OpenAICompatible, SLLM.Core.Tools.Interfaces.ITool? additionalTool = null,
+        Action<ExecutionEvent>? observeExecution = null, Guid? workspaceOverride = null)
     {
         var settings = new JsonFileStore<AppSettings>(Path.Combine(_root, "settings.json"));
         settings.Save(new AppSettings());
@@ -286,12 +377,15 @@ public sealed class ChatReadFileTests : IDisposable
         using (var db = factory.CreateDbContext())
             db.Initialize();
         var sessions = new SessionManager(factory);
-        var registry = new ToolRegistry(registerTool ? [new ReadFileTool(_workspaces)] : []);
+        var tools = new List<SLLM.Core.Tools.Interfaces.ITool>();
+        if (registerTool) tools.Add(new ReadFileTool(_workspaces));
+        if (additionalTool != null) tools.Add(additionalTool);
+        var registry = new ToolRegistry(tools);
         var chat = new ChatService(models, sessions, _workspaces, registry, new ToolExecutor(registry));
 
         var events = new List<LlmEvent>();
-        Guid sessionId = sessions.CreateSession().Id;
-        await foreach (var item in chat.SendMessageAsync(sessionId, "Help with this workspace."))
+        Guid sessionId = sessions.CreateSession(workspaceId: workspaceOverride ?? _workspaceId).Id;
+        await foreach (var item in chat.SendMessageAsync(sessionId, "Help with this workspace.", observeExecution: observeExecution))
             events.Add(item);
 
         // Raw tool results belong only to the current provider continuation.

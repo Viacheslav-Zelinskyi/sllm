@@ -1,4 +1,6 @@
-﻿namespace SLLM.Core.Tools.Models;
+using SLLM.Core.Models.Events;
+
+namespace SLLM.Core.Tools.Models;
 
 public record ToolResult
 {
@@ -7,6 +9,9 @@ public record ToolResult
     public string Content { get; init; } = "";
 
     public string? ErrorCode { get; init; }
+
+    // Internal so provider serialization still sees only the original result fields.
+    internal FileChangeObservation? FileChange { get; init; }
 
     public static ToolResult Ok(string content)
     {
