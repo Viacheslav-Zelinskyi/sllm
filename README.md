@@ -7,6 +7,8 @@
 
 **A lightweight, security-first, provider-independent LLM harness built with C# and .NET.**
 
+![SLLM terminal chat showing a completed file creation tool call and the selected model, provider, and workspace](docs/images/sllm-tui.png)
+
 SLLM is designed around a simple principle: language models are untrusted by default. They should not receive unrestricted access to the user's filesystem, credentials, processes, or network merely because they can generate tool calls.
 
 Instead of adding security as an optional layer after agent capabilities are implemented, SLLM is building the execution boundaries first.
