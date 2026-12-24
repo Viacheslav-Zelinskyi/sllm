@@ -209,6 +209,14 @@ Use your server's actual endpoint and model identifier. Provide an API key only 
 
 Use `/help` for the current build's complete command list.
 
+### Reading workspace files in chat
+
+On Windows, chat can offer `read_file` to the selected model when an active workspace is open, the built-in tool is registered, and the model is configured with `"Capabilities": { "Tools": true }` in its `providers.json` model entry. Use `/workspace open <id>` to activate a registered workspace or `/workspace close` to stop offering the tool on subsequent turns.
+
+Supported provider types are `ChatGPT` (account sign-in through Responses), `Gemini` (Google API key through native GenerateContent), and `OpenAICompatible` (streamed Chat Completions). To use Gemini's OpenAI-compatible endpoint instead of the native provider, set the `OpenAICompatible` base URL to `https://generativelanguage.googleapis.com/v1beta/openai/` and configure a Gemini API key. The selected model and endpoint must support function calling.
+
+The tool accepts relative paths and reads UTF-8 text files up to 64 KiB through the existing workspace access checks. The model can request a read without a separate confirmation. **Successful reads send file contents to the configured provider** as part of the current chat turn. Only enable this capability with a provider and workspace whose contents you are willing to share.
+
 ## Architecture
 
 The core is independent of the CLI and designed for reuse by future interfaces. Provider adapters translate model-specific protocols into a shared event contract. Execution security belongs to the core, not the presentation layer.

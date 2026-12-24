@@ -1,4 +1,4 @@
-﻿namespace SLLM.Core.Tool.Models;
+﻿namespace SLLM.Core.Tools.Models;
 
 public record ToolResult
 {

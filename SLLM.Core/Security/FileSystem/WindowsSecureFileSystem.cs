@@ -4,105 +4,154 @@ using SLLM.Core.Workspaces.Models;
 
 namespace SLLM.Core.Security.FileSystem;
 
-public sealed class WindowsSecureFileSystem
+public sealed class WindowsSecureFileSystem(WorkspaceBoundary boundary)
     : ISecureFileSystem
 {
-    private readonly WorkspaceBoundary _boundary;
-
-    public WindowsSecureFileSystem(
-        WorkspaceBoundary boundary)
-    {
-        _boundary = boundary;
-    }
+    private readonly WorkspaceBoundary _boundary = 
+        boundary ?? throw new ArgumentNullException(nameof(boundary));
 
     public byte[] ReadAllBytes(
         Workspace workspace,
         string path,
         CancellationToken cancellationToken = default)
     {
+        return ExecuteFileOperation(
+            workspace,
+            path,
+            (parent, segment, token) =>
+            {
+                using var handle = WindowsFileNative.OpenRelative(
+                    parent,
+                    segment);
+
+                ValidateFile(handle);
+
+                return ReadHandle(handle, token);
+            },
+            cancellationToken);
+    }
+
+    public void CreateFile(
+        Workspace workspace,
+        string path,
+        ReadOnlyMemory<byte> content = default,
+        CancellationToken cancellationToken = default)
+    {
+        ExecuteFileOperation(
+            workspace,
+            path,
+            (parent, segment, token) =>
+            {
+                token.ThrowIfCancellationRequested();
+
+                using var handle = WindowsFileNative.CreateFile(
+                    parent,
+                    segment);
+                
+                RandomAccess.Write(handle, content.Span, fileOffset: 0);
+
+                ValidateFile(handle);
+            },
+            cancellationToken);
+    }
+    
+    private (string VolumeRoot, string[] Segments) ResolvePathSegments(
+        Workspace workspace,
+        string path,
+        CancellationToken cancellationToken)
+    {
         if (!OperatingSystem.IsWindows())
-        {
             throw new PlatformNotSupportedException();
-        }
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (path.Length >
-            SecureFileSystemLimits.MaxPathLength)
-        {
-            throw new IOException(
-                "Path length limit exceeded.");
-        }
+        ArgumentNullException.ThrowIfNull(path);
 
-        string resolvedPath =
-            _boundary.ResolvePath(workspace, path);
+        if (path.Length > SecureFileSystemLimits.MaxPathLength)
+            throw new IOException("Path length limit exceeded.");
 
-        string volumeRoot =
-            Path.GetPathRoot(resolvedPath)
-            ?? throw new IOException(
-                "Invalid volume root.");
+        string resolvedPath = _boundary.ResolvePath(workspace, path);
+
+        string volumeRoot = Path.GetPathRoot(resolvedPath)
+                            ?? throw new IOException("Invalid volume root.");
 
         ValidateVolumeRoot(volumeRoot);
 
-        string relativePath =
-            Path.GetRelativePath(
-                volumeRoot,
-                resolvedPath);
+        string relativePath = Path.GetRelativePath(
+            volumeRoot,
+            resolvedPath);
 
         string[] segments = relativePath.Split(
             Path.DirectorySeparatorChar,
             StringSplitOptions.RemoveEmptyEntries);
 
         if (segments.Length == 0 ||
-            segments.Length >
-                SecureFileSystemLimits.MaxPathDepth)
+            segments.Length > SecureFileSystemLimits.MaxPathDepth)
         {
-            throw new IOException(
-                "Path depth limit exceeded.");
+            throw new IOException("Path depth limit exceeded.");
         }
 
+        return (volumeRoot, segments);
+    }
+    
+    private void ExecuteFileOperation(
+        Workspace workspace,
+        string path,
+        Action<SafeFileHandle, string, CancellationToken> operation,
+        CancellationToken cancellationToken)
+    {
+        ExecuteFileOperation(
+            workspace,
+            path,
+            (parent, segment, token) =>
+            {
+                operation(parent, segment, token);
+                return true;
+            },
+            cancellationToken);
+    }
+    
+    private T ExecuteFileOperation<T>(
+        Workspace workspace,
+        string path,
+        Func<SafeFileHandle, string, CancellationToken, T> operation,
+        CancellationToken cancellationToken)
+    {
+        var (volumeRoot, segments) = ResolvePathSegments(
+            workspace,
+            path,
+            cancellationToken);
+
         var handles = new Stack<SafeFileHandle>(
-            segments.Length + 1);
+            segments.Length);
 
         try
         {
-            var rootHandle =
-                WindowsFileNative.OpenVolumeRoot(
-                    volumeRoot);
+            var rootHandle = WindowsFileNative.OpenVolumeRoot(
+                volumeRoot);
 
             handles.Push(rootHandle);
 
             ValidateDirectory(rootHandle);
 
-            for (int i = 0; i < segments.Length; i++)
+            for (int i = 0; i < segments.Length - 1; i++)
             {
-                cancellationToken
-                    .ThrowIfCancellationRequested();
+                cancellationToken.ThrowIfCancellationRequested();
 
-                var parentHandle = handles.Peek();
-
-                var currentHandle =
-                    WindowsFileNative.OpenRelative(
-                        parentHandle,
-                        segments[i]);
+                var currentHandle = WindowsFileNative.OpenRelative(
+                    handles.Peek(),
+                    segments[i]);
 
                 handles.Push(currentHandle);
 
-                bool isLast =
-                    i == segments.Length - 1;
-
-                if (isLast)
-                {
-                    ValidateFile(currentHandle);
-                }
-                else
-                {
-                    ValidateDirectory(currentHandle);
-                }
+                ValidateDirectory(currentHandle);
             }
 
-            return ReadHandle(
+            cancellationToken.ThrowIfCancellationRequested();
+
+            return operation(
                 handles.Peek(),
+                segments[^1],
                 cancellationToken);
         }
         finally

@@ -3,16 +3,19 @@ using SLLM.Core.Interfaces;
 using SLLM.Core.Models;
 using SLLM.Core.Models.Events;
 using SLLM.Core.Models.OpenAI;
+using SLLM.Core.Tools.Models;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Net.ServerSentEvents;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using static SLLM.Core.Interfaces.IToolCallingClient;
 
 namespace SLLM.Core.Clients;
 
-public class OpenAiCompatibleClient : ILlmClient
+public class OpenAiCompatibleClient : IToolCallingClient
 {
     private readonly HttpClient _httpClient;
     private readonly ProviderOptions _options;
@@ -38,9 +41,31 @@ public class OpenAiCompatibleClient : ILlmClient
         _apiKey = apiKey;
     }
 
-    public async IAsyncEnumerable<LlmEvent> GetAnswerAsync(
+    bool IToolCallingClient.SupportsTools => SupportsTools;
+
+    private bool SupportsTools =>
+        _options.Models.TryGetValue(_modelId, out var model) &&
+        model.Capabilities.Tools;
+
+    public IAsyncEnumerable<LlmEvent> GetAnswerAsync(
         IReadOnlyList<ChatMessage> messages,
         GenerationOptions? options = null,
+        CancellationToken cancellationToken = default) =>
+        GenerateAsync(messages, options, null, null, cancellationToken);
+
+    IAsyncEnumerable<LlmEvent> IToolCallingClient.GetAnswerWithToolsAsync(
+        IReadOnlyList<ChatMessage> messages,
+        GenerationOptions? options,
+        IReadOnlyList<ToolDefinition> definitions,
+        Func<ToolCall, CancellationToken, Task<ToolResult>> execute,
+        CancellationToken cancellationToken) =>
+        GenerateAsync(messages, options, definitions, execute, cancellationToken);
+
+    private async IAsyncEnumerable<LlmEvent> GenerateAsync(
+        IReadOnlyList<ChatMessage> messages,
+        GenerationOptions? options,
+        IReadOnlyList<ToolDefinition>? tools,
+        Func<ToolCall, CancellationToken, Task<ToolResult>>? execute,
         [EnumeratorCancellation]
         CancellationToken cancellationToken = default)
     {
@@ -54,7 +79,64 @@ public class OpenAiCompatibleClient : ILlmClient
         body.Temperature = options?.Temperature;
         body.TopP = options?.TopP;
         body.MaxTokens = options?.MaxOutputTokens;
+        
+        if (SupportsTools && tools is { Count: > 0 } && execute != null)
+        {
+            body.Tools = tools
+                .Select(tool => new OpenAiFunctionTool(tool))
+                .ToArray();
+        }
 
+        for (int round = 0; ; round++)
+        {
+            // The last request lets the model answer without requesting more reads.
+            if (round == MaxToolRounds)
+            {
+                body.Tools = null;
+            }
+
+            var pending = body.Tools != null ? new ToolRound() : null;
+            await foreach (var llmEvent in StreamAsync(body, pending, cancellationToken))
+            {
+                if (llmEvent is not GenerationCompletedEvent || pending?.ShouldContinue != true)
+                {
+                    yield return llmEvent;
+                }
+            }
+
+            if (pending?.ShouldContinue != true)
+            {
+                yield break;
+            }
+
+            var calls = pending.Complete();
+            body.Messages.Add(new OpenAiMessage
+            {
+                Role = "assistant",
+                Content = pending.Text.Length == 0 ? null : pending.Text.ToString(),
+                ToolCalls = calls
+            });
+
+            foreach (var call in calls)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var result = await execute!(
+                    new ToolCall(call.Id, call.Function.Name, call.Function.Arguments), cancellationToken);
+                body.Messages.Add(new OpenAiMessage
+                {
+                    Role = "tool",
+                    ToolCallId = call.Id,
+                    Content = JsonSerializer.Serialize(result, JsonOptions)
+                });
+            }
+        }
+    }
+
+    private async IAsyncEnumerable<LlmEvent> StreamAsync(
+        OpenAiRequest body,
+        ToolRound? pending,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
         string url =
             $"{_options.BaseUrl.TrimEnd('/')}/chat/completions";
 
@@ -141,12 +223,26 @@ public class OpenAiCompatibleClient : ILlmClient
 
             if (!string.IsNullOrEmpty(choice.Delta?.Content))
             {
+                pending?.Text.Append(choice.Delta.Content);
                 yield return new TextDeltaEvent(
                     choice.Delta.Content);
             }
 
+            if (pending != null && choice.Delta?.ToolCalls is { } deltas)
+            {
+                foreach (var delta in deltas)
+                {
+                    pending.Append(delta);
+                }
+            }
+
             if (!string.IsNullOrEmpty(choice.FinishReason))
             {
+                if (pending != null)
+                {
+                    pending.ShouldContinue = choice.FinishReason == "tool_calls";
+                }
+
                 finishReason = choice.FinishReason switch
                 {
                     "stop" => GenerationFinishReason.Stop,
@@ -171,6 +267,76 @@ public class OpenAiCompatibleClient : ILlmClient
 
         yield return new GenerationCompletedEvent(
             finishReason.Value);
+    }
+
+    private sealed class ToolRound
+    {
+        private readonly SortedDictionary<int, CallFragments> _calls = new();
+        public StringBuilder Text { get; } = new();
+        public bool ShouldContinue { get; set; }
+
+        public void Append(OpenAiToolCallDelta delta)
+        {
+            if (delta.Index is not int index || index < 0 || index >= MaxCallsPerRound ||
+                delta.Type is not (null or "function"))
+            {
+                throw new IOException("Invalid streamed tool call.");
+            }
+
+            if (!_calls.TryGetValue(index, out var call))
+            {
+                _calls.Add(index, call = new CallFragments());
+            }
+
+            AppendBounded(call.Id, delta.Id);
+            AppendBounded(call.Name, delta.Function?.Name);
+            AppendBounded(call.Arguments, delta.Function?.Arguments);
+            if (delta.ExtraContent is { } extra)
+            {
+                if (extra.ValueKind != JsonValueKind.Object ||
+                    extra.GetRawText().Length > MaxCallCharacters)
+                {
+                    throw new IOException("Invalid streamed tool call metadata.");
+                }
+
+                call.ExtraContent = extra;
+            }
+        }
+
+        public OpenAiFunctionCall[] Complete()
+        {
+            var calls = _calls.Values.Select(call => new OpenAiFunctionCall(
+                call.Id.ToString(),
+                new OpenAiFunctionArguments(call.Name.ToString(), call.Arguments.ToString()),
+                call.ExtraContent)).ToArray();
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            if (calls.Length == 0 || calls.Any(call =>
+                    string.IsNullOrWhiteSpace(call.Id) ||
+                    string.IsNullOrWhiteSpace(call.Function.Name) || !ids.Add(call.Id)))
+            {
+                throw new IOException("Provider did not return valid completed tool calls.");
+            }
+
+            return calls;
+        }
+
+        private static void AppendBounded(StringBuilder builder, string? fragment)
+        {
+            if (fragment?.Length > MaxCallCharacters - builder.Length)
+            {
+                throw new IOException("Streamed tool call exceeds the size limit.");
+            }
+
+            builder.Append(fragment);
+        }
+
+        private sealed class CallFragments
+        {
+            public StringBuilder Id { get; } = new();
+            public StringBuilder Name { get; } = new();
+            public StringBuilder Arguments { get; } = new();
+            public JsonElement? ExtraContent { get; set; }
+        }
     }
 
     private OpenAiRequest BuildRequest(

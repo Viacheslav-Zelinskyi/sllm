@@ -1,6 +1,6 @@
 ﻿using System.Text.Json;
 
-namespace SLLM.Core.Tool.Models;
+namespace SLLM.Core.Tools.Models;
 
 public sealed record ToolDefinition(
     string Name,

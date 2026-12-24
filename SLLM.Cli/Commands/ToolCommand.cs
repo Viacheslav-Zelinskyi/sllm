@@ -3,7 +3,7 @@ using System.Text.Json;
 using SLLM.Cli.Commands.Interfaces;
 using SLLM.Cli.Models;
 using SLLM.Cli.Rendering;
-using SLLM.Core.Tool.Models;
+using SLLM.Core.Tools.Models;
 using SLLM.Core.Tools.Models;
 using SLLM.Core.Tools.Services;
 

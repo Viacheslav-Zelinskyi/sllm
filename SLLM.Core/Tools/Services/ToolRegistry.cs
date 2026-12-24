@@ -1,4 +1,4 @@
-﻿using SLLM.Core.Tool.Models;
+﻿using SLLM.Core.Tools.Models;
 using SLLM.Core.Tools.Interfaces;
 
 namespace SLLM.Core.Tools.Services;

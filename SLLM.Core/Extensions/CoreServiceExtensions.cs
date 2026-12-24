@@ -89,6 +89,7 @@ public static class CoreServiceExtensions
                 SllmPaths.SettingsFile));
 
         services.AddSingleton<ITool, ReadFileTool>();
+        services.AddSingleton<ITool, CreateFileTool>();
         services.AddSingleton<ToolRegistry>();
         services.AddSingleton<ToolExecutor>();
 

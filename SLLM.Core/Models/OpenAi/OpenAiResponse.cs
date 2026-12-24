@@ -1,4 +1,5 @@
-﻿using System.Text.Json.Serialization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace SLLM.Core.Models.OpenAI;
 
@@ -25,7 +26,17 @@ public class OpenAiDelta
 
     [JsonPropertyName("reasoning_content")]
     public string? ReasoningContent { get; set; }
+
+    [JsonInclude]
+    [JsonPropertyName("tool_calls")]
+    internal List<OpenAiToolCallDelta>? ToolCalls { get; set; }
 }
+
+internal sealed record OpenAiToolCallDelta(
+    int? Index, string? Id, string? Type, OpenAiFunctionDelta? Function,
+    [property: JsonPropertyName("extra_content")] JsonElement? ExtraContent);
+
+internal sealed record OpenAiFunctionDelta(string? Name, string? Arguments);
 
 public class OpenAiError
 {

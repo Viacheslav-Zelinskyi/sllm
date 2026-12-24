@@ -1,6 +1,6 @@
 ﻿using System.Text;
 using System.Text.Json;
-using SLLM.Core.Tool.Models;
+using SLLM.Core.Tools.Models;
 using SLLM.Core.Tools.Models;
 
 namespace SLLM.Core.Tools.Services;

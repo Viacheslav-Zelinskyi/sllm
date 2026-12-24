@@ -43,7 +43,8 @@ public class LlmClientFactory
                 provider.CredentialId
                     ?? throw new InvalidOperationException(
                         "ChatGPT authorization is missing."),
-                modelId),
+                modelId,
+                provider.Models.TryGetValue(modelId, out var model) && model.Capabilities.Tools),
 
             _ => throw new NotSupportedException(
                 $"Provider type '{provider.Type}' is not implemented.")

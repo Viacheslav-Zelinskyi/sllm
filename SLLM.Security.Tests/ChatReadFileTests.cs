@@ -1,0 +1,362 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using SLLM.Core.Authentication.OpenAI;
+using SLLM.Core.Configuration;
+using SLLM.Core.Factories;
+using SLLM.Core.Models;
+using SLLM.Core.Models.Events;
+using SLLM.Core.Services;
+using SLLM.Core.Storage;
+using SLLM.Core.Tools.BuiltIn;
+using SLLM.Core.Tools.Services;
+using SLLM.Core.Workspaces;
+
+namespace SLLM.Security.Tests;
+
+public sealed class ChatReadFileTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("sllm-chat-").FullName;
+    private readonly WorkspaceManager _workspaces = new();
+    private Guid? _workspaceId;
+
+    [Fact]
+    public async Task InterleavedCalls_ReturnAllowedAndDeniedResultsWithMatchingIds()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        string workspace = OpenWorkspace();
+        File.WriteAllText(Path.Combine(workspace, "notes.txt"), "workspace notes");
+        File.WriteAllText(Path.Combine(_root, "outside.txt"), "outside file contents");
+
+        using var provider = new StreamingProvider(
+            Sse(
+                """{"choices":[{"delta":{"content":"Checking. ","tool_calls":[{"index":1,"id":"call_outside","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"../out"}}]}}]}""",
+                """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_inside","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"notes"}},{"index":1,"function":{"arguments":"side.txt\"}"}}]}}]}""",
+                """{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":".txt\"}"},"extra_content":{"google":{"thought_signature":"opaque compatibility signature"}}}]},"finish_reason":"tool_calls"}]}"""),
+            Answer);
+        using var http = new HttpClient(provider);
+
+        var events = await SendAsync(http, toolsEnabled: true);
+
+        Assert.Equal("Checking. Done.", string.Concat(events.OfType<TextDeltaEvent>().Select(e => e.Text)));
+        Assert.Equal(GenerationFinishReason.Stop, Assert.Single(events.OfType<GenerationCompletedEvent>()).Reason);
+        Assert.Equal(2, provider.Requests.Count);
+
+        var tool = Assert.Single(provider.Requests[0].GetProperty("tools").EnumerateArray());
+        Assert.Equal("function", tool.GetProperty("type").GetString());
+        var definition = tool.GetProperty("function");
+        Assert.Equal("read_file", definition.GetProperty("name").GetString());
+        Assert.Equal("path", definition.GetProperty("parameters").GetProperty("required")[0].GetString());
+
+        var messages = provider.Requests[1].GetProperty("messages");
+        Assert.Equal(4, messages.GetArrayLength());
+        Assert.Equal("assistant", messages[1].GetProperty("role").GetString());
+        Assert.Equal("Checking. ", messages[1].GetProperty("content").GetString());
+        var calls = messages[1].GetProperty("tool_calls");
+        Assert.Equal(2, calls.GetArrayLength());
+        AssertCall(calls[0], "call_inside", "notes.txt");
+        AssertCall(calls[1], "call_outside", "../outside.txt");
+        Assert.Equal("opaque compatibility signature", calls[0].GetProperty("extra_content")
+            .GetProperty("google").GetProperty("thought_signature").GetString());
+        Assert.False(calls[1].TryGetProperty("extra_content", out _));
+
+        var allowed = ReadResult(messages[2], "call_inside");
+        Assert.True(allowed.GetProperty("success").GetBoolean());
+        Assert.Equal("workspace notes", allowed.GetProperty("content").GetString());
+
+        var denied = ReadResult(messages[3], "call_outside");
+        Assert.False(denied.GetProperty("success").GetBoolean());
+        Assert.Equal("access_denied", denied.GetProperty("errorCode").GetString());
+        Assert.DoesNotContain("outside file contents", provider.Requests[1].GetRawText());
+    }
+
+    [Theory]
+    [InlineData(ProviderType.ChatGPT)]
+    [InlineData(ProviderType.Gemini)]
+    public async Task ProviderToolContinuation_ReplaysMetadataAndOnlyAllowedFileContents(ProviderType type)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        string workspace = OpenWorkspace();
+        File.WriteAllText(Path.Combine(workspace, "notes.txt"), "workspace notes");
+        File.WriteAllText(Path.Combine(_root, "outside.txt"), "outside file contents");
+
+        string calls = type == ProviderType.ChatGPT ? ResponsesCalls : GeminiCalls;
+        using var provider = new StreamingProvider(calls, FinalAnswer(type)) { Type = type };
+        using var http = new HttpClient(provider);
+
+        var events = await SendAsync(http, toolsEnabled: true, type: type);
+
+        Assert.Equal("Checking. Done.", string.Concat(events.OfType<TextDeltaEvent>().Select(e => e.Text)));
+        Assert.Equal(GenerationFinishReason.Stop, Assert.Single(events.OfType<GenerationCompletedEvent>()).Reason);
+        Assert.Equal(2, provider.Requests.Count);
+        var initial = provider.Requests[0];
+        var continuation = provider.Requests[1];
+        var tool = Assert.Single(initial.GetProperty("tools").EnumerateArray());
+        Assert.DoesNotContain("outside file contents", continuation.GetRawText());
+
+        JsonElement allowed;
+        JsonElement denied;
+        if (type == ProviderType.ChatGPT)
+        {
+            Assert.Equal("read_file", tool.GetProperty("name").GetString());
+            Assert.Equal("reasoning.encrypted_content", initial.GetProperty("include")[0].GetString());
+            Assert.False(continuation.GetProperty("store").GetBoolean());
+            Assert.False(continuation.TryGetProperty("previous_response_id", out _));
+            var input = continuation.GetProperty("input");
+            Assert.Equal("opaque reasoning", input[1].GetProperty("encrypted_content").GetString());
+            Assert.Equal("Checking. ", input[2].GetProperty("content")[0].GetProperty("text").GetString());
+            Assert.Equal("item_inside", input[3].GetProperty("id").GetString());
+            Assert.Equal("call_outside", input[4].GetProperty("call_id").GetString());
+            allowed = ReadResponsesResult(input[5], "call_inside");
+            denied = ReadResponsesResult(input[6], "call_outside");
+        }
+        else
+        {
+            var declaration = Assert.Single(tool.GetProperty("functionDeclarations").EnumerateArray());
+            Assert.Equal("read_file", declaration.GetProperty("name").GetString());
+            Assert.Equal("path", declaration.GetProperty("parametersJsonSchema").GetProperty("required")[0].GetString());
+            var contents = continuation.GetProperty("contents");
+            Assert.Equal("model", contents[1].GetProperty("role").GetString());
+            var parts = contents[1].GetProperty("parts");
+            Assert.Equal("opaque text signature", parts[0].GetProperty("thoughtSignature").GetString());
+            Assert.Equal("opaque call signature", parts[1].GetProperty("thoughtSignature").GetString());
+            Assert.Equal("call_inside", parts[1].GetProperty("functionCall").GetProperty("id").GetString());
+            Assert.False(parts[2].TryGetProperty("thoughtSignature", out _));
+            Assert.Equal("user", contents[2].GetProperty("role").GetString());
+            var results = contents[2].GetProperty("parts");
+            var first = results[0].GetProperty("functionResponse");
+            var second = results[1].GetProperty("functionResponse");
+            Assert.Equal("read_file", first.GetProperty("name").GetString());
+            Assert.Equal("call_inside", first.GetProperty("id").GetString());
+            Assert.False(second.TryGetProperty("id", out _));
+            allowed = first.GetProperty("response");
+            denied = second.GetProperty("response");
+        }
+
+        Assert.True(allowed.GetProperty("success").GetBoolean());
+        Assert.Equal("workspace notes", allowed.GetProperty("content").GetString());
+        Assert.False(denied.GetProperty("success").GetBoolean());
+        Assert.Equal("access_denied", denied.GetProperty("errorCode").GetString());
+    }
+
+    [Theory]
+    [InlineData(ProviderType.ChatGPT, false)]
+    [InlineData(ProviderType.ChatGPT, true)]
+    [InlineData(ProviderType.Gemini, false)]
+    [InlineData(ProviderType.Gemini, true)]
+    public async Task ProviderWithoutAllGates_DoesNotSendToolsOrContinue(ProviderType type, bool toolsEnabled)
+    {
+        if (!toolsEnabled && OperatingSystem.IsWindows())
+            OpenWorkspace();
+
+        using var provider = new StreamingProvider(type == ProviderType.ChatGPT ? ResponsesCalls : GeminiCalls) { Type = type };
+        using var http = new HttpClient(provider);
+
+        var events = await SendAsync(http, toolsEnabled, type: type);
+
+        Assert.False(Assert.Single(provider.Requests).TryGetProperty("tools", out _));
+        Assert.Equal(GenerationFinishReason.ToolCall, Assert.Single(events.OfType<GenerationCompletedEvent>()).Reason);
+    }
+
+    [Theory]
+    [InlineData(ProviderType.ChatGPT)]
+    [InlineData(ProviderType.Gemini)]
+    public async Task IncompleteToolTurn_DoesNotDispatch(ProviderType type)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        OpenWorkspace();
+        string stream = type == ProviderType.ChatGPT
+            ? ResponsesCalls.Replace("response.completed", "response.incomplete").Replace(
+                "\"output\":", "\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"output\":")
+            : GeminiCalls.Replace("\"STOP\"", "\"MAX_TOKENS\"");
+        using var provider = new StreamingProvider(stream) { Type = type };
+        using var http = new HttpClient(provider);
+
+        var events = await SendAsync(http, toolsEnabled: true, type: type);
+
+        Assert.True(Assert.Single(provider.Requests).TryGetProperty("tools", out _));
+        Assert.Equal(GenerationFinishReason.Length, Assert.Single(events.OfType<GenerationCompletedEvent>()).Reason);
+    }
+
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, false)]
+    public async Task OrdinaryChat_OmitsToolsWhenAGateIsMissing(
+        bool toolsEnabled, bool openWorkspace, bool registerTool)
+    {
+        if (openWorkspace && !OperatingSystem.IsWindows())
+            return;
+        if (openWorkspace)
+            OpenWorkspace();
+
+        using var provider = new StreamingProvider(Answer);
+        using var http = new HttpClient(provider);
+
+        var events = await SendAsync(http, toolsEnabled, registerTool);
+
+        var request = Assert.Single(provider.Requests);
+        Assert.False(request.TryGetProperty("tools", out _));
+        Assert.Equal("Done.", Assert.Single(events.OfType<TextDeltaEvent>()).Text);
+        Assert.Equal(GenerationFinishReason.Stop, Assert.Single(events.OfType<GenerationCompletedEvent>()).Reason);
+    }
+
+    private static readonly string Answer = Sse(
+        """{"choices":[{"delta":{"content":"Done."},"finish_reason":"stop"}]}""");
+
+    private static readonly string ResponsesCalls = Sse(
+        """{"type":"response.output_text.delta","delta":"Checking. "}""",
+        """{"type":"response.function_call_arguments.delta","delta":"{\"path\":\"notes"}""",
+        """{"type":"response.completed","response":{"output":[{"type":"reasoning","id":"rs_1","encrypted_content":"opaque reasoning"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Checking. "}]},{"type":"function_call","id":"item_inside","call_id":"call_inside","status":"completed","name":"read_file","arguments":"{\"path\":\"notes.txt\"}"},{"type":"function_call","id":"item_outside","call_id":"call_outside","name":"read_file","arguments":"{\"path\":\"../outside.txt\"}"}]}}""");
+
+    private static readonly string GeminiCalls = Events(
+        """{"candidates":[{"content":{"role":"model","parts":[{"text":"Checking. ","thoughtSignature":"opaque text signature"}]}}]}""",
+        """{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"read_file","id":"call_inside","args":{"path":"notes.txt"}},"thoughtSignature":"opaque call signature"}]}}]}""",
+        """{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"read_file","args":{"path":"../outside.txt"}}}]},"finishReason":"STOP"}]}""");
+
+    private static string FinalAnswer(ProviderType type) => type == ProviderType.ChatGPT
+        ? Sse("""{"type":"response.output_text.delta","delta":"Done."}""",
+            """{"type":"response.completed","response":{"output":[]}}""")
+        : Events("""{"candidates":[{"content":{"role":"model","parts":[{"text":"Done."}]},"finishReason":"STOP"}]}""");
+
+    private static JsonElement ReadResponsesResult(JsonElement item, string id)
+    {
+        Assert.Equal("function_call_output", item.GetProperty("type").GetString());
+        Assert.Equal(id, item.GetProperty("call_id").GetString());
+        using var result = JsonDocument.Parse(item.GetProperty("output").GetString()!);
+        return result.RootElement.Clone();
+    }
+
+    private static string Sse(params string[] chunks) => Events(chunks) + "data: [DONE]\n\n";
+
+    private static string Events(params string[] chunks) =>
+        string.Concat(chunks.Select(chunk => $"data: {chunk}\n\n"));
+
+    private string OpenWorkspace()
+    {
+        string path = Directory.CreateDirectory(Path.Combine(_root, "workspace")).FullName;
+        var workspace = _workspaces.RegisterWorkspace("Chat test workspace", path);
+        _workspaceId = workspace.Id;
+        _workspaces.OpenWorkspace(workspace.Id);
+        return path;
+    }
+
+    private async Task<List<LlmEvent>> SendAsync(HttpClient http, bool toolsEnabled, bool registerTool = true,
+        ProviderType type = ProviderType.OpenAICompatible)
+    {
+        var settings = new JsonFileStore<AppSettings>(Path.Combine(_root, "settings.json"));
+        settings.Save(new AppSettings());
+        var providers = new JsonFileStore<ProvidersOptions>(Path.Combine(_root, "providers.json"));
+        providers.Save(new ProvidersOptions());
+        var providerManager = new ProviderManager(providers, new ProviderTemplateService());
+        providerManager.AddProvider("test", "test", new ProviderOptions
+        {
+            Type = type,
+            CredentialId = type == ProviderType.OpenAICompatible ? null : "test-credential",
+            BaseUrl = "https://provider.example/v1",
+            Models = { ["model"] = new() { Capabilities = new() { Tools = toolsEnabled } } }
+        });
+
+        var credentials = new MemoryCredentialStore();
+        var tokens = new OpenAiTokenStore(credentials);
+        if (type == ProviderType.Gemini)
+            credentials.Set("test-credential", "test-key");
+        else if (type == ProviderType.ChatGPT)
+            tokens.Save("test-credential", new OpenAiAuthSession
+            {
+                ClientId = "test-client", Subject = "test-user", AccessToken = "test-token",
+                RefreshToken = "test-refresh", IdToken = "test-id", ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
+                Scopes = ["chatgpt.tokens.use.direct"]
+            });
+        var auth = new OpenAiAuthService(http, settings, new OpenAiTokenValidator(http), tokens);
+        var models = new ModelManager(providerManager, new LlmClientFactory(http, auth), credentials, settings);
+        models.SelectModel("test", "model");
+
+        var dbOptions = new DbContextOptionsBuilder<SllmDbContext>()
+            .UseSqlite($"Data Source={Path.Combine(_root, "chat.db")};Pooling=False")
+            .Options;
+        var factory = new TestDbFactory(dbOptions);
+        using (var db = factory.CreateDbContext())
+            db.Initialize();
+        var sessions = new SessionManager(factory);
+        var registry = new ToolRegistry(registerTool ? [new ReadFileTool(_workspaces)] : []);
+        var chat = new ChatService(models, sessions, _workspaces, registry, new ToolExecutor(registry));
+
+        var events = new List<LlmEvent>();
+        Guid sessionId = sessions.CreateSession().Id;
+        await foreach (var item in chat.SendMessageAsync(sessionId, "Help with this workspace."))
+            events.Add(item);
+
+        // Raw tool results belong only to the current provider continuation.
+        Assert.Equal(2, sessions.GetMessages(sessionId).Count);
+        return events;
+    }
+
+    private static void AssertCall(JsonElement call, string id, string path)
+    {
+        Assert.Equal(id, call.GetProperty("id").GetString());
+        Assert.Equal("function", call.GetProperty("type").GetString());
+        var function = call.GetProperty("function");
+        Assert.Equal("read_file", function.GetProperty("name").GetString());
+        using var arguments = JsonDocument.Parse(function.GetProperty("arguments").GetString()!);
+        Assert.Equal(path, arguments.RootElement.GetProperty("path").GetString());
+    }
+
+    private static JsonElement ReadResult(JsonElement message, string id)
+    {
+        Assert.Equal("tool", message.GetProperty("role").GetString());
+        Assert.Equal(id, message.GetProperty("tool_call_id").GetString());
+        using var result = JsonDocument.Parse(message.GetProperty("content").GetString()!);
+        return result.RootElement.Clone();
+    }
+
+    public void Dispose()
+    {
+        if (_workspaceId is Guid id)
+            _workspaces.UnregisterWorkspace(id);
+        Directory.Delete(_root, recursive: true);
+    }
+
+    private sealed class TestDbFactory(DbContextOptions<SllmDbContext> options) : IDbContextFactory<SllmDbContext>
+    {
+        public SllmDbContext CreateDbContext() => new(options);
+    }
+
+    private sealed class StreamingProvider(params string[] responses) : HttpMessageHandler
+    {
+        public ProviderType Type { get; init; } = ProviderType.OpenAICompatible;
+        public List<JsonElement> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal(Type switch
+            {
+                ProviderType.ChatGPT => "/v1/responses",
+                ProviderType.Gemini => "/v1/models/model:streamGenerateContent",
+                _ => "/v1/chat/completions"
+            }, request.RequestUri!.AbsolutePath);
+            if (Type == ProviderType.ChatGPT)
+                Assert.Equal("Bearer test-token", request.Headers.Authorization?.ToString());
+            else if (Type == ProviderType.Gemini)
+            {
+                Assert.Equal("?alt=sse", request.RequestUri.Query);
+                Assert.Equal("test-key", Assert.Single(request.Headers.GetValues("x-goog-api-key")));
+            }
+            using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            Requests.Add(json.RootElement.Clone());
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(responses[Requests.Count - 1], Encoding.UTF8, "text/event-stream")
+            };
+        }
+    }
+}

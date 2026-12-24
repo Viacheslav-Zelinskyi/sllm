@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using SLLM.Core.Security;
 using SLLM.Core.Security.FileSystem;
-using SLLM.Core.Tool.Models;
+using SLLM.Core.Tools.Models;
 using SLLM.Core.Tools.Interfaces;
 using SLLM.Core.Tools.Models;
 using SLLM.Core.Workspaces;
@@ -12,6 +12,8 @@ namespace SLLM.Core.Tools.BuiltIn;
 
 public sealed class ReadFileTool : ITool
 {
+    public const string ToolName = "read_file";
+
     private const int MaxToolOutputBytes = 64 * 1024;
 
     private readonly WorkspaceManager _workspaceManager;
@@ -27,7 +29,7 @@ public sealed class ReadFileTool : ITool
     }
 
     public ToolDefinition Definition { get; } = new(
-        Name: "read_file",
+        Name: ToolName,
 
         Description:
             "Read a UTF-8 text file inside the active workspace. " +
