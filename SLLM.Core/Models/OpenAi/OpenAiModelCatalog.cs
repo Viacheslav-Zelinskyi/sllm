@@ -5,7 +5,7 @@ namespace SLLM.Core.Models.OpenAI;
 public class OpenAiModelCatalog
 {
     [JsonPropertyName("models")]
-    public List<OpenAiModelInfo> Models { get; set; } = [];
+    public List<OpenAiModelInfo>? Models { get; set; }
 }
 
 public class OpenAiModelInfo
@@ -24,9 +24,6 @@ public class OpenAiModelInfo
 
     [JsonPropertyName("max_context_window")]
     public int? MaxContextWindow { get; set; }
-
-    [JsonPropertyName("supported_in_api")]
-    public bool SupportedInApi { get; set; }
 
     [JsonPropertyName("input_modalities")]
     public List<string> InputModalities { get; set; } = [];

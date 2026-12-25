@@ -131,7 +131,7 @@ Reasoning summaries are provider-supplied and may be unavailable even when reaso
 
 Compatible servers can use the shared Chat Completions client, subject to their API behavior. Live local inference has not yet been verified.
 
-ChatGPT subscription authorization is subject to account eligibility, available models, and usage limits. Model discovery and catalog persistence are implemented; automatic catalog synchronization during provider setup remains pending.
+ChatGPT subscription authorization is subject to account eligibility, available models, and usage limits. SLLM loads the account’s model catalog after sign-in and on the first opening of **Models & providers** each run. Use **Refresh ChatGPT models…** to retry or check for newly available models. Refresh adds new models without overwriting saved entries or changing the active model.
 
 ## Getting Started
 
@@ -152,7 +152,11 @@ dotnet build --no-restore
 dotnet run --project SLLM.Cli
 ```
 
-Interactive terminals open the TUI by default. **Enter** sends; use **Ctrl+J** for a newline. **Shift+Enter** and **Alt+Enter** also insert a newline when the terminal reports the modifier distinctly. Legacy terminals may send plain Enter for Shift+Enter; use Ctrl+J in that case. **Tab/Shift+Tab** navigate the transcript, composer, and model/provider/workspace selectors. **F1** opens Commands, **F2** Sessions, **F3** Models and providers, and **F4** Workspaces. Type to filter a picker, then use the arrow keys and **Enter** to select. **Page Up/Down** or the mouse wheel scroll the conversation; returning to the bottom resumes automatic following. **Esc** closes a dialog or cancels the current operation. **Ctrl+C** cancels active generation and is left to the control for copying when idle. **Ctrl+N** starts a new chat draft, and **Ctrl+Q** quits. Slash commands still work in the composer.
+Interactive terminals open the TUI by default. **Enter** sends; use **Ctrl+J** for a newline. **Shift+Enter** and **Alt+Enter** also insert a newline when the terminal reports the modifier distinctly. Legacy terminals may send plain Enter for Shift+Enter; use Ctrl+J in that case. **Tab/Shift+Tab** navigate the transcript, composer, and selectors. **F1** opens Commands, **F2** Sessions, **F3** Models and providers, and **F4** Workspaces. Type to filter a picker, then use the arrow keys and **Enter** to select. **Page Up/Down** or the mouse wheel scroll the conversation; returning to the bottom resumes automatic following. **Esc** closes a dialog or cancels the current operation. **Ctrl+C** cancels active generation and is left to the control for copying when idle. **Ctrl+N** starts a new chat draft, and **Ctrl+Q** quits. Slash commands still work in the composer.
+
+Use **F3** or the composer's model selector to open the same **Models and providers** menu. Choose **Add provider…** to pick a template, enter a unique provider ID, and complete the template's setup. The same menu lets you edit or remove existing providers.
+
+Choose **Add model…** to register a model under an enabled provider. Enter the model ID used by that provider. The provider and model are saved and visible in the menu immediately and after restart. Adding either does not change the active model; select a `provider/model` entry to activate it.
 
 In a new draft, choose a workspace before sending the first message. Use **F4** (or the composer’s **Workspace** selector) to open a registered workspace, browse for an existing folder, create a folder, or choose **No workspace**. A session saves its workspace selection and restores it on resume. Changing the workspace in an existing session updates that session only. Older sessions start unbound; if a saved workspace is no longer available, the session opens without it.
 
@@ -211,6 +215,8 @@ Use your server's actual endpoint and model identifier. Provide an API key only 
 | `/providers`, `/provider templates` | List providers or templates |
 | `/provider add <templateId> [providerId]` | Add provider |
 | `/provider edit <providerId>` | Edit provider |
+| `/provider refresh-models [providerId]` | Load newly available models for one or all enabled ChatGPT providers |
+| `/provider model-tools <providerId> <modelId> <true\|false>` | Change only the saved tool setting for a model |
 | `/provider remove <providerId>` | Remove provider |
 | `/models`, `/model` | List models or display active model |
 | `/model <providerId> <modelId>` | Select model |
@@ -221,6 +227,8 @@ Use your server's actual endpoint and model identifier. Provide an API key only 
 Use `/help` for the current build's complete command list.
 
 ### Workspace file tools in chat
+
+ChatGPT discovery enables tools for newly imported model IDs with documented Responses function calling. The account catalog does not document a function-calling flag, so unknown IDs default to tools off. Refresh never changes saved entries. To update an existing model, use `/provider model-tools <providerId> <modelId> true` (or `false` to disable), then reselect it if it is currently active or restart SLLM.
 
 On Windows, chat can offer the built-in `read_file` and `create_file` tools when the active workspace matches the session's saved workspace and the model is configured with `"Capabilities": { "Tools": true }` in its `providers.json` model entry. Use `/workspace open <id>` to select a registered workspace or `/workspace close` to stop offering file tools on subsequent turns.
 

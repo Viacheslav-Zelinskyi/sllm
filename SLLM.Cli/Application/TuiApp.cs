@@ -6,6 +6,7 @@ using System.Text;
 using SLLM.Cli.Commands;
 using SLLM.Cli.Models;
 using SLLM.Cli.Rendering;
+using SLLM.Core.Configuration;
 using SLLM.Core.Models;
 using SLLM.Core.Models.Events;
 using SLLM.Core.Services;
@@ -20,7 +21,8 @@ namespace SLLM.Cli.Application;
 
 internal sealed class TuiApp(
     ConsoleApp chat, CommandRouter router, ConsoleRenderer renderer, CliState state,
-    SessionManager sessions, ModelManager models, ProviderManager providers, WorkspaceManager workspaces)
+    SessionManager sessions, ModelManager models, ProviderManager providers, ProviderTemplateService providerTemplates,
+    WorkspaceManager workspaces)
     : ICommandDisplay
 {
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromMilliseconds(50);
@@ -37,12 +39,13 @@ internal sealed class TuiApp(
     private TextView? _activity;
     private Label _status = null!;
     private Label _activityHint = null!;
-    private Button _modelSelector = null!;
-    private Button _providerSelector = null!;
+    private Button _modelProviderSelector = null!;
     private Button _workspaceSelector = null!;
     private CancellationTokenSource? _operation;
     private Task? _worker;
+    private Action? _onOperationFinished;
     private bool _closing;
+    private bool _openedModelsAndProviders;
     private bool _chatDirty;
     private bool _activityDirty;
     private bool _follow = true;
@@ -122,10 +125,9 @@ internal sealed class TuiApp(
         _input.Height = 5;
         _input.HasFocusChanged += (_, _) => TuiTheme.Apply(prompt, TuiTheme.Surface,
             _input.HasFocus ? TuiTheme.FocusedAccent : TuiTheme.Secondary);
-        _modelSelector = Selector(0, "Model", OpenModels);
-        _providerSelector = Selector(33, "Provider", OpenProviders);
-        _workspaceSelector = Selector(66, "Workspace", OpenWorkspaces);
-        composer.Add(prompt, _input, _modelSelector, _providerSelector, _workspaceSelector);
+        _modelProviderSelector = Selector(0, 66, "Models & providers", OpenModelsAndProviders);
+        _workspaceSelector = Selector(66, 33, "Workspace", OpenWorkspaces);
+        composer.Add(prompt, _input, _modelProviderSelector, _workspaceSelector);
 
         _chat = Pane(readOnly: true, TuiTheme.Background);
         _chat.X = 2;
@@ -140,7 +142,7 @@ internal sealed class TuiApp(
             chatSize = _chat.Viewport.Size;
             _chatDirty = true;
         };
-        var keys = Caption("Enter Send   Ctrl+J Newline   F1 Commands   F2 Sessions   F3 Models   F4 Workspaces", TuiTheme.Secondary);
+        var keys = Caption("Enter Send   Ctrl+J Newline   F1 Commands   F2 Sessions   F3 Models/Providers   F4 Workspaces", TuiTheme.Secondary);
         keys.X = 2;
         keys.Y = Pos.AnchorEnd(2);
         _activityHint = Caption("", TuiTheme.Secondary);
@@ -166,11 +168,11 @@ internal sealed class TuiApp(
             mouse.Handled = true;
     }
 
-    private static Button Selector(int offset, string label, Action open)
+    private static Button Selector(int offset, int width, string label, Action open)
     {
         var button = new Button
         {
-            Title = label, X = Pos.Percent(offset), Y = 6, Width = Dim.Percent(33), Height = 2,
+            Title = label, X = Pos.Percent(offset), Y = 6, Width = Dim.Percent(width), Height = 2,
             CanFocus = true, NoDecorations = true, NoPadding = true, ShadowStyle = ShadowStyles.None, BorderStyle = LineStyle.None,
             HotKeySpecifier = new Rune('\0')
         };
@@ -297,7 +299,7 @@ internal sealed class TuiApp(
             else if (key == Key.F2)
                 OpenSessions();
             else if (key == Key.F3)
-                OpenModels();
+                OpenModelsAndProviders();
             else if (key == Key.F4)
                 OpenWorkspaces();
             else
@@ -348,18 +350,116 @@ internal sealed class TuiApp(
         return true;
     }
 
-    private void OpenModels()
+    private void OpenModelsAndProviders()
     {
-        if (_operation != null) return;
-        Pick("Models and providers", providers.GetProviders().Where(p => p.Value.Enabled)
-            .SelectMany(p => p.Value.Models.Keys.Select(m => ($"{p.Key}/{m}", $"/model {p.Key} {m}"))).ToArray());
+        if (_operation != null || _closing) return;
+        while (true)
+        {
+            var catalog = providers.GetProviders();
+            var enabledProviders = catalog.Where(p => p.Value.Enabled).ToArray();
+            bool hasChatGpt = enabledProviders.Any(p => p.Value.Type == ProviderType.ChatGPT &&
+                !string.IsNullOrWhiteSpace(p.Value.CredentialId));
+            if (!_openedModelsAndProviders)
+            {
+                _openedModelsAndProviders = true;
+                if (hasChatGpt)
+                {
+                    StartCommand("/provider refresh-models", OpenModelsAndProviders);
+                    return;
+                }
+            }
+
+            var entries = new List<(string Label, string Value)> { ("Add provider…", "add-provider") };
+            if (enabledProviders.Length > 0)
+                entries.Add(("Add model…", "add-model"));
+            if (hasChatGpt)
+                entries.Add(("Refresh ChatGPT models…", "refresh-chatgpt-models"));
+            if (catalog.Count > 0)
+            {
+                entries.Add(("Edit provider…", "edit-provider"));
+                entries.Add(("Remove provider…", "remove-provider"));
+            }
+            entries.AddRange(enabledProviders.SelectMany(p => p.Value.Models.Keys.Select(m =>
+                ($"{(p.Key == models.ActiveProviderId && m == models.ActiveModelId ? "✓ " : "")}{p.Key}/{m}",
+                 $"/model {p.Key} {m}"))));
+
+            switch (PickValue("Models and providers", entries.ToArray()))
+            {
+                case "add-provider":
+                    if (PickNewProviderCommand() is { } addCommand)
+                    {
+                        StartCommand(addCommand, OpenModelsAndProviders);
+                        return;
+                    }
+                    break;
+                case "add-model":
+                    if (PickValue("Add model: select provider", ProviderEntries(enabledProviders)) is { } providerId)
+                        AddModel(providerId);
+                    break;
+                case "refresh-chatgpt-models":
+                    StartCommand("/provider refresh-models", OpenModelsAndProviders);
+                    return;
+                case "edit-provider":
+                    if (PickValue("Edit provider", ProviderEntries(catalog)) is { } editId)
+                    {
+                        StartCommand($"/provider edit {editId}", OpenModelsAndProviders);
+                        return;
+                    }
+                    break;
+                case "remove-provider":
+                    if (PickValue("Remove provider", ProviderEntries(catalog)) is { } removeId)
+                    {
+                        StartCommand($"/provider remove {removeId}", OpenModelsAndProviders);
+                        return;
+                    }
+                    break;
+                case { } modelCommand:
+                    StartCommand(modelCommand);
+                    return;
+                default:
+                    _input.SetFocus();
+                    return;
+            }
+        }
     }
 
-    private void OpenProviders()
+    private static (string Label, string Value)[] ProviderEntries(
+        IEnumerable<KeyValuePair<string, ProviderOptions>> catalog) => catalog.Select(p =>
+        ($"{p.Key} · {p.Value.Name}{(p.Value.Enabled ? "" : " (disabled)")}", p.Key)).ToArray();
+
+    private string? PickNewProviderCommand()
     {
-        if (_operation != null) return;
-        Pick("Providers and models", providers.GetProviders().Where(p => p.Value.Enabled)
-            .SelectMany(p => p.Value.Models.Keys.Select(m => ($"{p.Key} · {m}", $"/model {p.Key} {m}"))).ToArray());
+        string? templateId = PickValue("Add provider: select template", providerTemplates.GetTemplates()
+            .Select(id => ($"{id} · {providerTemplates.GetTemplate(id).Configuration.Name}", id)).ToArray());
+        if (templateId == null)
+            return null;
+        string? id = PromptValue("Add provider", "Provider ID (unique, without spaces)", templateId, secret: false)?.Trim();
+        if (id == null)
+            return null;
+        if (id.Length == 0 || id.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        {
+            AddActivity("Enter a provider ID without spaces or control characters.");
+            return null;
+        }
+        return $"/provider add {templateId} {id}";
+    }
+
+    private void AddModel(string providerId)
+    {
+        string? modelId = PromptValue("Add model", $"Model ID for '{providerId}'", "", secret: false);
+        if (modelId == null)
+            return;
+
+        try
+        {
+            providers.AddModel(providerId, modelId);
+            AddActivity($"Added model '{modelId.Trim()}' to provider '{providerId}'.");
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or KeyNotFoundException
+            or IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            AddActivity($"Could not add model: {ex.Message}");
+        }
     }
 
     private void OpenWorkspaces()
@@ -389,13 +489,34 @@ internal sealed class TuiApp(
 
     private void Pick(string title, (string Label, string Command)[] entries, bool execute = true)
     {
+        string? command = PickValue(title, entries);
+        if (command != null && execute)
+            StartCommand(command);
+        else if (command == "/workspace")
+            OpenWorkspaces();
+        else if (command != null)
+        {
+            // Keep an existing draft rather than silently replacing it.
+            if (string.IsNullOrWhiteSpace(_input.Text))
+            {
+                _input.Text = command + " ";
+                _input.MoveEnd();
+            }
+            else
+                AddActivity($"Selected {command}. Clear the composer or enter it manually.");
+            _input.SetFocus();
+        }
+    }
+
+    private string? PickValue(string title, (string Label, string Value)[] entries)
+    {
         if (entries.Length == 0)
         {
             AddActivity($"{title}: no entries available.");
-            return;
+            return null;
         }
 
-        using var dialog = Modal(title, Math.Clamp(entries.Max(x => x.Label.Length) + 6, 34, 82),
+        using var dialog = Modal(title, Math.Clamp(entries.Max(x => x.Label.Length) + 10, 44, 82),
             Math.Min(entries.Length, 10) + 7);
         var searchLabel = Caption("Filter", TuiTheme.Secondary, TuiTheme.Surface);
         searchLabel.Y = 2;
@@ -407,7 +528,7 @@ internal sealed class TuiApp(
         var hint = Caption("↑/↓ Navigate   Enter Select   Esc Close", TuiTheme.Secondary, TuiTheme.Surface);
         hint.Y = Pos.AnchorEnd(1);
         dialog.Add(searchLabel, search, list, hint);
-        (string Label, string Command)[] matches = [];
+        (string Label, string Value)[] matches = [];
         list.RowRender += (_, e) =>
         {
             if (e.Row == list.SelectedItem && matches.Length != 0)
@@ -417,19 +538,19 @@ internal sealed class TuiApp(
         {
             string query = search.Text.Trim();
             matches = entries.Where(x => x.Label.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                x.Command.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+                x.Value.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
             list.SetSource(new ObservableCollection<string>(matches.Length == 0
                 ? ["  No matches"] : matches.Select(x => "  " + TerminalText.Safe(x.Label, true))));
             list.SelectedItem = 0;
         }
         search.ValueChanged += (_, _) => Filter();
         Filter();
-        string? command = null;
+        string? value = null;
         void Accept()
         {
             if (list.SelectedItem is int index && index >= 0 && index < matches.Length)
             {
-                command = matches[index].Command;
+                value = matches[index].Value;
                 _app.RequestStop(dialog);
             }
         }
@@ -458,22 +579,7 @@ internal sealed class TuiApp(
         search.SetFocus();
         _app.Run(dialog);
         _input.SetFocus();
-        if (command != null && execute)
-            StartCommand(command);
-        else if (command == "/workspace")
-            OpenWorkspaces();
-        else if (command != null)
-        {
-            // Keep an existing draft rather than silently replacing it.
-            if (string.IsNullOrWhiteSpace(_input.Text))
-            {
-                _input.Text = command + " ";
-                _input.MoveEnd();
-            }
-            else
-                AddActivity($"Selected {command}. Clear the composer or enter it manually.");
-            _input.SetFocus();
-        }
+        return value;
     }
 
     private void Submit()
@@ -519,7 +625,7 @@ internal sealed class TuiApp(
         Start("Generating", token => GenerateAsync(sessionId.Value, prompt, trace, token));
     }
 
-    private void StartCommand(string command)
+    private void StartCommand(string command, Action? onFinished = null)
     {
         _input.SetFocus();
         Start("Command", async token =>
@@ -537,12 +643,13 @@ internal sealed class TuiApp(
                 else
                     _sessionTitle = state.ActiveSessionId is { } session ? sessions.GetSession(session)?.Title ?? "Chat" : "New chat";
             });
-        });
+        }, onFinished);
     }
 
-    private void Start(string phase, Func<CancellationToken, Task> work)
+    private void Start(string phase, Func<CancellationToken, Task> work, Action? onFinished = null)
     {
         _phase = phase;
+        _onOperationFinished = onFinished;
         var source = _operation = new CancellationTokenSource();
         var token = source.Token;
         _worker = Task.Run(async () =>
@@ -568,7 +675,7 @@ internal sealed class TuiApp(
         UsageEvent? usage = null;
         var finish = GenerationFinishReason.Unknown;
         var clock = Stopwatch.StartNew();
-        bool failed = false;
+        string? failure = null;
         bool reportedThinking = false;
         try
         {
@@ -618,7 +725,10 @@ internal sealed class TuiApp(
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
         {
-            failed = true;
+            // Do not surface raw provider bodies or exception messages in the trace.
+            failure = ex is HttpRequestException { StatusCode: { } status }
+                ? $"Provider rejected the request (HTTP {(int)status})."
+                : $"Generation error ({ex.GetType().Name}).";
             throw;
         }
         finally
@@ -629,11 +739,13 @@ internal sealed class TuiApp(
             _updates.Enqueue(() =>
             {
                 _transcript.FinishAnswer();
-                string outcome = failed ? "Failed" : token.IsCancellationRequested ? "Cancelled" : complete ? "Completed" : $"Incomplete · {finish}";
+                string outcome = failure != null ? "Failed" : token.IsCancellationRequested ? "Cancelled" : complete ? "Completed" : $"Incomplete · {finish}";
                 trace.EndIteration(outcome, elapsed);
+                if (failure != null)
+                    trace.Entries.Add(new() { Label = failure });
                 trace.Progress = $"{outcome} · {trace.Tools.Count} tool call{(trace.Tools.Count == 1 ? "" : "s")} · {metrics.TotalDuration.TotalSeconds:F2}s";
                 trace.IsComplete = true;
-                trace.Expanded = false;
+                trace.Expanded = failure != null;
                 _transcript.LiveTrace = null;
                 _transcript.AddTrace(trace);
                 if (trace.UserMessageId != Guid.Empty)
@@ -693,6 +805,7 @@ internal sealed class TuiApp(
 
     private bool Refresh()
     {
+        Action? onFinished = null;
         // One redraw per pane per tick. Bound work per tick so input remains responsive.
         for (int i = 0; i < 512 && _updates.TryDequeue(out var update); i++)
             update();
@@ -703,6 +816,8 @@ internal sealed class TuiApp(
             _operation?.Dispose();
             _operation = null;
             _phase = "Ready";
+            onFinished = _onOperationFinished;
+            _onOperationFinished = null;
             if (_closing == false && !_chat.HasFocus && ReferenceEquals(_app.TopRunnable, _window))
                 _input.SetFocus();
         }
@@ -729,15 +844,17 @@ internal sealed class TuiApp(
         if (_operation == null && (_closing || !state.IsRunning) && ReferenceEquals(_app.TopRunnable, _window))
             _app.RequestStop(_window);
         _status.Text = TerminalText.Safe($"{_sessionTitle}  ·  {_phase}", true);
-        SetSelectorText(_modelSelector, "Model", models.ActiveModelId);
-        SetSelectorText(_providerSelector, "Provider", models.ActiveProviderId);
+        SetSelectorText(_modelProviderSelector, "Model", models.ActiveModelId is { } modelId
+            ? $"{models.ActiveProviderId}/{modelId}" : null, "Models & providers");
         SetSelectorText(_workspaceSelector, "Workspace", workspaces.ActiveWorkspace?.Name);
+        if (!_closing && state.IsRunning && ReferenceEquals(_app.TopRunnable, _window))
+            onFinished?.Invoke();
         return true;
     }
 
-    private static void SetSelectorText(Button button, string label, string? value)
+    private static void SetSelectorText(Button button, string label, string? value, string? empty = null)
     {
-        string text = TerminalText.Safe($"{label}: {value ?? "none"}", true);
+        string text = TerminalText.Safe(value == null && empty != null ? empty : $"{label}: {value ?? "none"}", true);
         if (button.Title != text)
             button.Title = text;
     }
@@ -911,19 +1028,29 @@ internal sealed class TuiApp(
         return label;
     }
 
-    string? ICommandDisplay.Prompt(string label, string value, bool secret) => OnUi(() =>
+    string? ICommandDisplay.Prompt(string label, string value, bool secret) =>
+        OnUi(() => PromptValue("Input", label, value, secret));
+
+    private string? PromptValue(string title, string label, string value, bool secret)
     {
-        using var dialog = Modal("Input", 66, 10);
+        using var dialog = Modal(title, 66, 10);
         var field = new TextField { Y = 4, Width = Dim.Fill(), Height = 1, Secret = secret, Text = secret ? "" : value };
         TuiTheme.Apply(field, TuiTheme.Separator, control: true);
         bool accepted = false;
         dialog.Add(ModalMessage(label), field);
+        field.KeyDown += (_, key) =>
+        {
+            if (key != Key.Enter) return;
+            key.Handled = true;
+            accepted = true;
+            _app.RequestStop(dialog);
+        };
         ModalButton(dialog, "_OK", () => accepted = true, isDefault: true);
         ModalButton(dialog, "_Cancel", () => { });
         field.SetFocus();
         _app.Run(dialog);
         return accepted ? field.Text : null;
-    });
+    }
 
     private T OnUi<T>(Func<T> action)
     {

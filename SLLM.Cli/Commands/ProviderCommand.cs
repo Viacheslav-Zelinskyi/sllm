@@ -16,6 +16,7 @@ public class ProviderCommand : ICliCommand
     private readonly ConsoleRenderer _renderer;
     private readonly OpenAiAuthService _openAiAuthService;
     private readonly OpenAiTokenStore _openAiTokenStore;
+    private readonly OpenAiModelService _openAiModelService;
 
     public string Name => "/provider";
 
@@ -28,7 +29,8 @@ public class ProviderCommand : ICliCommand
         ICredentialStore credentialStore,
         ConsoleRenderer renderer,
         OpenAiAuthService openAiAuthService,
-         OpenAiTokenStore openAiTokenStore)
+        OpenAiTokenStore openAiTokenStore,
+        OpenAiModelService openAiModelService)
     {
         _providerManager = providerManager;
         _templateService = templateService;
@@ -37,6 +39,7 @@ public class ProviderCommand : ICliCommand
         _renderer = renderer;
         _openAiAuthService = openAiAuthService;
         _openAiTokenStore = openAiTokenStore;
+        _openAiModelService = openAiModelService;
     }
 
     public async Task ExecuteAsync(string[] args)
@@ -61,6 +64,17 @@ public class ProviderCommand : ICliCommand
 
             case "edit" when args.Length == 2:
                 await EditProviderAsync(args[1]);
+                break;
+
+            case "refresh-models" when args.Length <= 2:
+                await RefreshChatGptModelsAsync(args.Length == 2 ? args[1] : null);
+                break;
+
+            case "model-tools" when args.Length == 4 && bool.TryParse(args[3], out bool enabled):
+                _providerManager.SetModelTools(args[1], args[2], enabled);
+                _renderer.WriteMessage($"Tools {(enabled ? "enabled" : "disabled")} for '{args[1]}/{args[2]}'.");
+                if (_modelManager.ActiveProviderId == args[1] && _modelManager.ActiveModelId == args[2])
+                    _renderer.WriteMessage($"Reload the active model with /model {args[1]} {args[2]} or restart SLLM.");
                 break;
 
             case "remove" when args.Length == 2:
@@ -91,6 +105,8 @@ public class ProviderCommand : ICliCommand
             /provider templates
             /provider add <templateId> [providerId]
             /provider edit <providerId>
+            /provider refresh-models [providerId]
+            /provider model-tools <providerId> <modelId> <true|false>
             /provider remove <providerId>
             """);
     }
@@ -123,6 +139,52 @@ public class ProviderCommand : ICliCommand
 
         _renderer.WriteMessage(
             $"Provider '{providerId}' added.");
+
+        if (provider.Type == ProviderType.ChatGPT)
+            await RefreshChatGptModelsAsync(providerId);
+    }
+
+    private async Task RefreshChatGptModelsAsync(string? providerId)
+    {
+        var providers = _providerManager.GetProviders()
+            .Where(p => (providerId == null || p.Key == providerId) && p.Value.Enabled &&
+                p.Value.Type == ProviderType.ChatGPT)
+            .ToArray();
+
+        if (providers.Length == 0)
+        {
+            _renderer.WriteWarning("No matching enabled ChatGPT provider.");
+            return;
+        }
+
+        foreach (var (id, provider) in providers)
+        {
+            if (string.IsNullOrWhiteSpace(provider.CredentialId))
+            {
+                _renderer.WriteWarning($"ChatGPT authorization is missing for '{id}'.");
+                continue;
+            }
+
+            var cancellationToken = _renderer.CommandCancellation;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            try
+            {
+                var discovered = await _openAiModelService.GetModelsAsync(provider.CredentialId, timeout.Token);
+                timeout.Token.ThrowIfCancellationRequested();
+                int added = _providerManager.AddDiscoveredChatGptModels(id, provider.CredentialId, discovered);
+                _renderer.WriteMessage($"ChatGPT catalog for '{id}': {discovered.Count} available, {added} added.");
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                _renderer.WriteWarning($"ChatGPT model catalog request for '{id}' timed out. Using saved models.");
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or IOException
+                or UnauthorizedAccessException or System.Text.Json.JsonException)
+            {
+                _renderer.WriteWarning($"Could not load ChatGPT models for '{id}': {ex.Message}");
+            }
+        }
     }
 
     private async Task EditProviderAsync(string providerId)

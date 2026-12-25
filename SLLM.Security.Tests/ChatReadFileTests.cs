@@ -27,6 +27,57 @@ public sealed class ChatReadFileTests : IDisposable
     private Guid? _workspaceId;
 
     [Fact]
+    public async Task ChatGptWorkspace_StrictSchemasAllowCreatingAndReadingAFile()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        string workspace = OpenWorkspace();
+        using var provider = new StreamingProvider(
+            Call("create_file", "create", """{"path":"smoke.txt","content":"smoke test"}"""),
+            Call("read_file", "read", """{"path":"smoke.txt"}"""),
+            FinalAnswer(ProviderType.ChatGPT)) { Type = ProviderType.ChatGPT };
+        using var http = new HttpClient(provider);
+        var execution = new List<ExecutionEvent>();
+
+        var events = await SendAsync(http, toolsEnabled: true, type: ProviderType.ChatGPT,
+            additionalTool: new CreateFileTool(_workspaces, _fileSystem),
+            editTool: new EditFileTool(_workspaces, _fileSystem), observeExecution: execution.Add);
+
+        Assert.Equal(3, provider.Requests.Count);
+        foreach (var request in provider.Requests)
+        {
+            var tools = request.GetProperty("tools").EnumerateArray().ToArray();
+            Assert.Equal(new[] { "create_file", "edit_file", "read_file" },
+                tools.Select(tool => tool.GetProperty("name").GetString()).Order());
+            foreach (var tool in tools)
+            {
+                Assert.True(tool.GetProperty("strict").GetBoolean());
+                var schema = tool.GetProperty("parameters");
+                Assert.False(schema.GetProperty("additionalProperties").GetBoolean());
+                Assert.Equal(schema.GetProperty("properties").EnumerateObject().Select(p => p.Name).Order(),
+                    schema.GetProperty("required").EnumerateArray().Select(p => p.GetString()).Order());
+            }
+        }
+
+        var succeeded = execution.OfType<ToolExecutionEvent>().Where(e => e.State == ToolExecutionState.Succeeded);
+        Assert.Collection(succeeded,
+            e => Assert.Equal("create_file", e.Name),
+            e => Assert.Equal("read_file", e.Name));
+        Assert.Equal("smoke test", File.ReadAllText(Path.Combine(workspace, "smoke.txt")));
+        var result = ReadResponsesResult(provider.Requests[2].GetProperty("input").EnumerateArray().Last(), "read");
+        Assert.True(result.GetProperty("success").GetBoolean());
+        Assert.Contains("1 | smoke test", result.GetProperty("content").GetString());
+        Assert.Equal(GenerationFinishReason.Stop, Assert.Single(events.OfType<GenerationCompletedEvent>()).Reason);
+
+        static string Call(string name, string callId, string arguments) => Sse(JsonSerializer.Serialize(new
+        {
+            type = "response.completed",
+            response = new { output = new[] { new { type = "function_call", name, call_id = callId, arguments } } }
+        }));
+    }
+
+    [Fact]
     public async Task ExecutionObservations_ReportActualCreationAndFailureWithoutChangingProviderHistory()
     {
         if (!OperatingSystem.IsWindows())
@@ -158,7 +209,7 @@ public sealed class ChatReadFileTests : IDisposable
 
         var allowed = ReadResult(messages[2], "call_inside");
         Assert.True(allowed.GetProperty("success").GetBoolean());
-        Assert.Equal("workspace notes", allowed.GetProperty("content").GetString());
+        Assert.Equal(NumberedWorkspaceNotes, allowed.GetProperty("content").GetString());
 
         var denied = ReadResult(messages[3], "call_outside");
         Assert.False(denied.GetProperty("success").GetBoolean());
@@ -232,7 +283,7 @@ public sealed class ChatReadFileTests : IDisposable
         }
 
         Assert.True(allowed.GetProperty("success").GetBoolean());
-        Assert.Equal("workspace notes", allowed.GetProperty("content").GetString());
+        Assert.Equal(NumberedWorkspaceNotes, allowed.GetProperty("content").GetString());
         Assert.False(denied.GetProperty("success").GetBoolean());
         Assert.Equal("access_denied", denied.GetProperty("errorCode").GetString());
     }
@@ -301,6 +352,9 @@ public sealed class ChatReadFileTests : IDisposable
         Assert.Equal(GenerationFinishReason.Stop, Assert.Single(events.OfType<GenerationCompletedEvent>()).Reason);
     }
 
+    private static readonly string NumberedWorkspaceNotes =
+        $"Total lines: 1{Environment.NewLine}{Environment.NewLine}1 | workspace notes{Environment.NewLine}";
+
     private static readonly string Answer = Sse(
         """{"choices":[{"delta":{"content":"Done."},"finish_reason":"stop"}]}""");
 
@@ -355,7 +409,7 @@ public sealed class ChatReadFileTests : IDisposable
 
     private async Task<List<LlmEvent>> SendAsync(HttpClient http, bool toolsEnabled, bool registerTool = true,
         ProviderType type = ProviderType.OpenAICompatible, SLLM.Core.Tools.Interfaces.ITool? additionalTool = null,
-        Action<ExecutionEvent>? observeExecution = null, Guid? workspaceOverride = null)
+        Action<ExecutionEvent>? observeExecution = null, Guid? workspaceOverride = null, EditFileTool? editTool = null)
     {
         var settings = new JsonFileStore<AppSettings>(Path.Combine(_root, "settings.json"));
         settings.Save(new AppSettings());
@@ -395,6 +449,7 @@ public sealed class ChatReadFileTests : IDisposable
         var tools = new List<SLLM.Core.Tools.Interfaces.ITool>();
         if (registerTool) tools.Add(new ReadFileTool(_workspaces, _fileSystem));
         if (additionalTool != null) tools.Add(additionalTool);
+        if (editTool != null) tools.Add(editTool);
         var registry = new ToolRegistry(tools);
         var chat = new ChatService(models, sessions, _workspaces, registry, new ToolExecutor(registry));
 

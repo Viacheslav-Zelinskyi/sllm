@@ -65,6 +65,49 @@ public class ProviderManager
         return true;
     }
 
+    public void AddModel(string providerId, string modelId)
+    {
+        modelId = modelId.Trim();
+        if (modelId.Length == 0 || modelId.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        {
+            throw new ArgumentException("Enter a model ID without spaces or control characters.", nameof(modelId));
+        }
+
+        var providers = _store.Load();
+        if (!providers.Providers.TryGetValue(providerId, out var provider))
+        {
+            throw new KeyNotFoundException($"Provider '{providerId}' not found.");
+        }
+
+        if (!provider.Enabled)
+        {
+            throw new InvalidOperationException($"Provider '{providerId}' is disabled.");
+        }
+
+        if (!provider.Models.TryAdd(modelId, new ModelOptions { Name = modelId }))
+        {
+            throw new InvalidOperationException($"Model '{modelId}' already exists for provider '{providerId}'.");
+        }
+
+        _store.Save(providers);
+    }
+
+    public void SetModelTools(string providerId, string modelId, bool enabled)
+    {
+        var providers = _store.Load();
+        if (!providers.Providers.TryGetValue(providerId, out var provider))
+            throw new KeyNotFoundException($"Provider '{providerId}' not found.");
+
+        if (!provider.Models.TryGetValue(modelId, out var model))
+            throw new KeyNotFoundException($"Model '{modelId}' not found for provider '{providerId}'.");
+
+        if (model.Capabilities.Tools != enabled)
+        {
+            model.Capabilities.Tools = enabled;
+            _store.Save(providers);
+        }
+    }
+
     public void UpdateProvider(
         string providerId,
         ProviderOptions options)
@@ -80,5 +123,31 @@ public class ProviderManager
         providers.Providers[providerId] = options;
 
         _store.Save(providers);
+    }
+
+    public int AddDiscoveredChatGptModels(
+        string providerId,
+        string credentialId,
+        IReadOnlyDictionary<string, ModelOptions> models)
+    {
+        var providers = _store.Load();
+        if (!providers.Providers.TryGetValue(providerId, out var provider) ||
+            !provider.Enabled || provider.Type != ProviderType.ChatGPT ||
+            provider.CredentialId != credentialId)
+        {
+            throw new InvalidOperationException("ChatGPT provider changed while loading its model catalog.");
+        }
+
+        int added = 0;
+        foreach (var (id, model) in models)
+        {
+            if (provider.Models.TryAdd(id, model))
+                added++;
+        }
+
+        if (added > 0)
+            _store.Save(providers);
+
+        return added;
     }
 }

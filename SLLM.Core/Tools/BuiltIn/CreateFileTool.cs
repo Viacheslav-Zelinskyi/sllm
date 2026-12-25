@@ -58,11 +58,11 @@ public sealed class CreateFileTool(
                     type = "string",
 
                     description =
-                        "Optional content"
+                        "UTF-8 text to write. Use an empty string to create an empty file."
                 }
             },
 
-            required = new[] { "path" },
+            required = new[] { "path", "content" },
 
             additionalProperties = false
         }));

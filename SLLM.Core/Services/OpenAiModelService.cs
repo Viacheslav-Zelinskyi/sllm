@@ -10,6 +10,14 @@ namespace SLLM.Core.Services;
 
 public sealed class OpenAiModelService
 {
+    // The account catalog does not document a function-calling flag. Use exact IDs
+    // with documented Responses function calling; unknown models remain opt-in.
+    private static readonly HashSet<string> FunctionCallingModels = new(StringComparer.Ordinal)
+    {
+        "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra",
+        "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna"
+    };
+
     private readonly HttpClient _httpClient;
     private readonly OpenAiAuthService _authService;
 
@@ -42,26 +50,24 @@ public sealed class OpenAiModelService
 
         response.EnsureSuccessStatusCode();
 
-        var catalog = await response.Content
-    .ReadFromJsonAsync<OpenAiModelCatalog>(
-        cancellationToken: cancellationToken)
-    ?? throw new InvalidOperationException(
-        "Invalid OpenAI model catalog.");
+        var catalog = await response.Content.ReadFromJsonAsync<OpenAiModelCatalog>(
+            cancellationToken: cancellationToken);
+        var entries = catalog?.Models ?? throw new JsonException("Missing ChatGPT models catalog.");
 
         var models = new Dictionary<string, ModelOptions>();
 
-        foreach (var model in catalog.Models)
+        foreach (var model in entries)
         {
             if (model.Visibility != "list" ||
-                !model.SupportedInApi ||
-                string.IsNullOrWhiteSpace(model.Slug))
+                string.IsNullOrWhiteSpace(model.Slug) ||
+                model.Slug.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
             {
                 continue;
             }
 
             var efforts = new List<ReasoningEffort>();
 
-            foreach (var level in model.ReasoningLevels)
+            foreach (var level in model.ReasoningLevels ?? [])
             {
                 if (Enum.TryParse<ReasoningEffort>(
                     level.Effort, true, out var effort))
@@ -80,7 +86,7 @@ public sealed class OpenAiModelService
 
             models.TryAdd(model.Slug, new ModelOptions
             {
-                Name = model.DisplayName,
+                Name = string.IsNullOrWhiteSpace(model.DisplayName) ? model.Slug : model.DisplayName,
                 ContextWindow = model.ContextWindow,
                 MaxContextWindow = model.MaxContextWindow,
 
@@ -90,7 +96,8 @@ public sealed class OpenAiModelService
                 Capabilities = new()
                 {
                     Streaming = true,
-                    Vision = model.InputModalities.Contains("image"),
+                    Vision = model.InputModalities?.Contains("image") == true,
+                    Tools = FunctionCallingModels.Contains(model.Slug),
                     Thinking = efforts.Count > 0
                 }
             });
