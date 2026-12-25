@@ -7,9 +7,12 @@ using SLLM.Core.Configuration;
 using SLLM.Core.Factories;
 using SLLM.Core.Models;
 using SLLM.Core.Models.Events;
+using SLLM.Core.Security;
+using SLLM.Core.Security.FileSystem;
 using SLLM.Core.Services;
 using SLLM.Core.Storage;
 using SLLM.Core.Tools.BuiltIn;
+using SLLM.Core.Tools.Helpers;
 using SLLM.Core.Tools.Services;
 using SLLM.Core.Workspaces;
 
@@ -19,6 +22,8 @@ public sealed class ChatReadFileTests : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("sllm-chat-").FullName;
     private readonly WorkspaceManager _workspaces = new();
+    private readonly ISecureFileSystem _fileSystem = new WindowsSecureFileSystem(
+        new WorkspaceBoundary(new WindowsFileSystemInspector()));
     private Guid? _workspaceId;
 
     [Fact]
@@ -41,7 +46,7 @@ public sealed class ChatReadFileTests : IDisposable
         var execution = new List<ExecutionEvent>();
 
         var stream = await SendAsync(http, toolsEnabled: true, registerTool: false,
-            additionalTool: new CreateFileTool(_workspaces), observeExecution: execution.Add);
+            additionalTool: new CreateFileTool(_workspaces, _fileSystem), observeExecution: execution.Add);
 
         Assert.DoesNotContain(stream, e => e is ExecutionEvent);
         Assert.Collection(execution,
@@ -52,7 +57,15 @@ public sealed class ChatReadFileTests : IDisposable
             e =>
             {
                 var result = CheckTool(e, 1, ToolExecutionState.Succeeded);
-                Assert.Equal(new FileChangeObservation("created.txt", FileChangeKind.Created, FilePreviewKind.Text, 2, 0, true), result.FileChange);
+                var preview = Assert.IsType<FileChangeObservation>(result.FileChange);
+                Assert.Equal("created.txt", preview.RelativePath);
+                Assert.Equal(FileChangeKind.Created, preview.Kind);
+                Assert.Equal(FilePreviewKind.Text, preview.Preview);
+                Assert.Equal(2, preview.AddedLines);
+                Assert.Equal(0, preview.RemovedLines);
+                Assert.True(preview.MissingFinalNewline);
+                Assert.Equal(new[] { "private marker", "last line" }, preview.AddedContent);
+                Assert.Empty(Assert.IsAssignableFrom<IReadOnlyList<string>>(preview.RemovedContent));
                 Assert.Equal("File Created", result.Message);
             },
             e => CheckTool(e, 2, ToolExecutionState.Running),
@@ -91,12 +104,14 @@ public sealed class ChatReadFileTests : IDisposable
     [InlineData("\n\n", 2, false)]
     [InlineData("x\r\ny", 2, true)]
     [InlineData("\0binary", null, false)]
-    public void FileCreationPreview_RecordsLinesAndBinaryWithoutKeepingContent(string content, int? lines, bool noFinalNewline)
+    public void FileCreationPreview_RecordsLineMetadataWithoutPreviewingBinaryContent(string content, int? lines, bool noFinalNewline)
     {
-        var preview = CreateFileTool.ObserveCreation("test.txt", content);
+        var preview = FileChangeObserver.ObserveCreation("test.txt", content);
         Assert.Equal(lines is null ? FilePreviewKind.Binary : FilePreviewKind.Text, preview.Preview);
         Assert.Equal(lines, preview.AddedLines);
         Assert.Equal(noFinalNewline, preview.MissingFinalNewline);
+        if (lines is null)
+            Assert.Null(preview.AddedContent);
     }
 
     [Fact]
@@ -378,7 +393,7 @@ public sealed class ChatReadFileTests : IDisposable
             db.Initialize();
         var sessions = new SessionManager(factory);
         var tools = new List<SLLM.Core.Tools.Interfaces.ITool>();
-        if (registerTool) tools.Add(new ReadFileTool(_workspaces));
+        if (registerTool) tools.Add(new ReadFileTool(_workspaces, _fileSystem));
         if (additionalTool != null) tools.Add(additionalTool);
         var registry = new ToolRegistry(tools);
         var chat = new ChatService(models, sessions, _workspaces, registry, new ToolExecutor(registry));

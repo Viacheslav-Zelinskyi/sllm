@@ -33,25 +33,86 @@ internal sealed class TuiExecutionTrace
         Iteration = null;
     }
 
-    internal static IEnumerable<(string Text, Color Color)> FileLines(FileChangeObservation file)
+    internal static IEnumerable<(string Text, Color Color)> FileLines(
+        FileChangeObservation file)
     {
         var path = TerminalText.Safe(file.RelativePath, true);
+        var diffPath = path.Replace('\\', '/');
+
         yield return ($"{file.Kind} · {path}", TuiTheme.Text);
-        if (file.Preview != FilePreviewKind.Text || file.Kind != FileChangeKind.Created || file.AddedLines is not int added)
+
+        if (file.Preview != FilePreviewKind.Text ||
+            file.AddedLines is not int added ||
+            file.RemovedLines is not int removed)
         {
-            yield return (file.Preview == FilePreviewKind.Binary ? "Binary content · no text diff" : "No verified text diff", TuiTheme.Secondary);
+            yield return (
+                file.Preview == FilePreviewKind.Binary
+                    ? "Binary content · no text diff"
+                    : "No verified text diff",
+                TuiTheme.Secondary);
+
             yield break;
         }
-        yield return ($"+{added} / −0 · preview with line contents withheld", TuiTheme.Secondary);
-        yield return ("--- /dev/null", TuiTheme.DiffRemoved);
-        yield return ($"+++ b/{path.Replace('\\', '/')}", TuiTheme.DiffAdded);
-        if (added > 0)
-            yield return ($"@@ -0,0 +1,{added} @@", TuiTheme.Secondary);
-        for (int i = 0; i < Math.Min(added, 32); i++)
-            yield return ("+[content withheld]", TuiTheme.DiffAdded);
-        if (added > 32)
-            yield return ($"… {added - 32} additional lines omitted", TuiTheme.Secondary);
+
+        yield return (
+            $"+{added} / −{removed}",
+            TuiTheme.Secondary);
+
+        if (added == 0 && removed == 0)
+            yield break;
+
+        yield return (
+            file.Kind == FileChangeKind.Created
+                ? "--- /dev/null"
+                : $"--- a/{diffPath}",
+            TuiTheme.DiffRemoved);
+
+        yield return (
+            file.Kind == FileChangeKind.Deleted
+                ? "+++ /dev/null"
+                : $"+++ b/{diffPath}",
+            TuiTheme.DiffAdded);
+
+        var removedContent = file.RemovedContent ?? [];
+        var addedContent = file.AddedContent ?? [];
+
+        foreach (var line in removedContent)
+        {
+            yield return (
+                "-" + TerminalText.Safe(line),
+                TuiTheme.DiffRemoved);
+        }
+
+        int omittedRemoved = removed - removedContent.Count;
+
+        if (omittedRemoved > 0)
+        {
+            yield return (
+                $"… {omittedRemoved} additional removed lines omitted",
+                TuiTheme.Secondary);
+        }
+
+        foreach (var line in addedContent)
+        {
+            yield return (
+                "+" + TerminalText.Safe(line),
+                TuiTheme.DiffAdded);
+        }
+
+        int omittedAdded = added - addedContent.Count;
+
+        if (omittedAdded > 0)
+        {
+            yield return (
+                $"… {omittedAdded} additional added lines omitted",
+                TuiTheme.Secondary);
+        }
+
         if (file.MissingFinalNewline)
-            yield return (@"\ No newline at end of file", TuiTheme.Secondary);
+        {
+            yield return (
+                @"\ No newline at end of file",
+                TuiTheme.Secondary);
+        }
     }
 }

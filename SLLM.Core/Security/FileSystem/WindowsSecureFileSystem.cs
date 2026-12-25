@@ -7,7 +7,7 @@ namespace SLLM.Core.Security.FileSystem;
 public sealed class WindowsSecureFileSystem(WorkspaceBoundary boundary)
     : ISecureFileSystem
 {
-    private readonly WorkspaceBoundary _boundary = 
+    private readonly WorkspaceBoundary _boundary =
         boundary ?? throw new ArgumentNullException(nameof(boundary));
 
     public byte[] ReadAllBytes(
@@ -47,14 +47,43 @@ public sealed class WindowsSecureFileSystem(WorkspaceBoundary boundary)
                 using var handle = WindowsFileNative.CreateFile(
                     parent,
                     segment);
-                
-                RandomAccess.Write(handle, content.Span, fileOffset: 0);
 
                 ValidateFile(handle);
+
+                RandomAccess.Write(handle, content.Span, fileOffset: 0);
             },
             cancellationToken);
     }
-    
+
+    public void EditFile(
+        Workspace workspace,
+        string path,
+        Func<byte[], byte[]> transform,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(transform);
+
+        ExecuteFileOperation(
+            workspace,
+            path,
+            (parent, segment, token) =>
+            {
+                using var handle = WindowsFileNative.OpenForEdit(
+                    parent,
+                    segment);
+                
+                ValidateFile(handle);
+                var original = ReadHandle(handle, token);
+                var updated = transform(original);
+
+                token.ThrowIfCancellationRequested();
+
+                RandomAccess.Write(handle, updated, fileOffset: 0);
+                RandomAccess.SetLength(handle, updated.Length);
+            },
+            cancellationToken);
+    }
+
     private (string VolumeRoot, string[] Segments) ResolvePathSegments(
         Workspace workspace,
         string path,
@@ -93,7 +122,7 @@ public sealed class WindowsSecureFileSystem(WorkspaceBoundary boundary)
 
         return (volumeRoot, segments);
     }
-    
+
     private void ExecuteFileOperation(
         Workspace workspace,
         string path,
@@ -110,7 +139,7 @@ public sealed class WindowsSecureFileSystem(WorkspaceBoundary boundary)
             },
             cancellationToken);
     }
-    
+
     private T ExecuteFileOperation<T>(
         Workspace workspace,
         string path,

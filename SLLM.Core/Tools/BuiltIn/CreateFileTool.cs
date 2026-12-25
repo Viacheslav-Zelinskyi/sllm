@@ -2,37 +2,43 @@
 using System.Text;
 using System.Text.Json;
 using SLLM.Core.Models.Events;
-using SLLM.Core.Security;
 using SLLM.Core.Security.FileSystem;
+using SLLM.Core.Tools.Helpers;
 using SLLM.Core.Tools.Models;
-using SLLM.Core.Tools.Interfaces;
 using SLLM.Core.Workspaces;
+using SLLM.Core.Workspaces.Models;
 
 namespace SLLM.Core.Tools.BuiltIn;
 
-public sealed class CreateFileTool(WorkspaceManager workspaceManager) : ITool
+public sealed class CreateFileTool(
+    WorkspaceManager workspaceManager,
+    ISecureFileSystem fileSystem)
+    : WorkspaceToolBase(workspaceManager)
 {
+    private readonly ISecureFileSystem _fileSystem =
+        fileSystem ?? throw new ArgumentNullException(
+            nameof(fileSystem));
+
     public const string ToolName = "create_file";
 
     private const int MaxFileContentBytes = 64 * 1024;
 
     private const int ErrorFileExists = 80;
-    
+
     private const int ErrorAlreadyExists = 183;
-    
-    private readonly WorkspaceManager _workspaceManager =
-        workspaceManager ?? throw new ArgumentNullException(nameof(workspaceManager));
 
     private static readonly UTF8Encoding TextEncoding =
         new(
             encoderShouldEmitUTF8Identifier: false,
             throwOnInvalidBytes: true);
 
-    public ToolDefinition Definition { get; } = new(
+    public override ToolDefinition Definition { get; } = new(
         Name: ToolName,
         Description:
         "Create a UTF-8 text file inside the active workspace. " +
-        "Use a relative path. Maximum file size is 64 KiB.",
+        "Use a relative path. Maximum file size is 64 KiB." +
+        "Creates new files only. Cannot overwrite existing files." +
+        "Use edit_file to modify an existing file.",
         Parameters: JsonSerializer.SerializeToElement(new
         {
             type = "object",
@@ -61,41 +67,12 @@ public sealed class CreateFileTool(WorkspaceManager workspaceManager) : ITool
             additionalProperties = false
         }));
 
-    public Task<ToolResult> ExecuteAsync(
+    protected override ToolResult ExecuteCore(
         JsonElement arguments,
-        ToolContext context,
-        CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        return Task.FromResult(
-            Execute(arguments, context, cancellationToken));
-    }
-
-    private ToolResult Execute(
-        JsonElement arguments,
-        ToolContext context,
+        Workspace workspace,
         CancellationToken cancellationToken)
     {
-        if (context.WorkspaceId is not { } workspaceId)
-        {
-            return ToolResult.Fail(
-                "workspace_required",
-                "An active workspace is required.");
-        }
-
-        var workspace =
-            _workspaceManager.GetWorkspace(workspaceId);
-
-        if (workspace == null)
-        {
-            return ToolResult.Fail(
-                "workspace_not_found",
-                "The active workspace was not found.");
-        }
-
-        if (arguments.ValueKind != JsonValueKind.Object ||
-            !arguments.TryGetProperty("path", out var pathProperty) ||
+        if (!arguments.TryGetProperty("path", out var pathProperty) ||
             pathProperty.ValueKind != JsonValueKind.String)
         {
             return ToolResult.Fail(
@@ -126,13 +103,6 @@ public sealed class CreateFileTool(WorkspaceManager workspaceManager) : ITool
                 "Only relative file paths are allowed.");
         }
 
-        if (!OperatingSystem.IsWindows())
-        {
-            return ToolResult.Fail(
-                "platform_not_supported",
-                "Secure file creation is unavailable on this platform.");
-        }
-
         try
         {
             if (content is not null &&
@@ -142,20 +112,21 @@ public sealed class CreateFileTool(WorkspaceManager workspaceManager) : ITool
                     "content_too_large",
                     "Maximum file size is 64 KiB.");
             }
-            
-            var fileSystem = new WindowsSecureFileSystem(
-                new WorkspaceBoundary(
-                    new WindowsFileSystemInspector()));
 
-            fileSystem.CreateFile(
+            _fileSystem.CreateFile(
                 workspace,
                 path,
-                content is not null 
-                    ? TextEncoding.GetBytes(content) 
+                content is not null
+                    ? TextEncoding.GetBytes(content)
                     : Array.Empty<byte>(),
                 cancellationToken);
 
-            return ToolResult.Ok("File Created") with { FileChange = ObserveCreation(path, content ?? "") };
+            return ToolResult.Ok("File Created") with
+            {
+                FileChange = FileChangeObserver.ObserveCreation(
+                    path,
+                    content ?? "")
+            };
         }
         catch (EncoderFallbackException)
         {
@@ -191,17 +162,5 @@ public sealed class CreateFileTool(WorkspaceManager workspaceManager) : ITool
                 "create_failed",
                 "The requested file could not be created.");
         }
-    }
-
-    internal static FileChangeObservation ObserveCreation(string path, string content)
-    {
-        // Count exactly what was passed to the successful UTF-8 writer. Do not
-        // reopen the file or retain arbitrary content in an execution trace.
-        if (content.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t')))
-            return new(path, FileChangeKind.Created, FilePreviewKind.Binary, null, null);
-
-        bool noFinalNewline = content.Length > 0 && content[^1] != '\n';
-        int lines = content.Count(c => c == '\n') + (noFinalNewline ? 1 : 0);
-        return new(path, FileChangeKind.Created, FilePreviewKind.Text, lines, 0, noFinalNewline);
     }
 }

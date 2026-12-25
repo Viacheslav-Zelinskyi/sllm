@@ -712,6 +712,8 @@ internal sealed class TuiApp(
             var position = _chat.Viewport.Location;
             var cursor = _chat.InsertionPoint;
             _chatDirty = false;
+            _chat.IsSelecting = false;
+            _chat.InsertionPoint = Point.Empty;
             _chat.Load(_transcript.Snapshot());
             IndexTraceRows();
             if (_follow)

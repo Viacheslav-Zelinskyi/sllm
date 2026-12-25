@@ -34,6 +34,11 @@ public static class CoreServiceExtensions
             services.AddSingleton<
                 ICredentialStore,
                 WindowsCredentialStore>();
+            services.AddSingleton<IFileSystemInspector,
+                WindowsFileSystemInspector>();
+            services.AddSingleton<WorkspaceBoundary>();
+            services.AddSingleton<ISecureFileSystem,
+                WindowsSecureFileSystem>();
         }
         else if (OperatingSystem.IsLinux())
         {
@@ -90,6 +95,7 @@ public static class CoreServiceExtensions
 
         services.AddSingleton<ITool, ReadFileTool>();
         services.AddSingleton<ITool, CreateFileTool>();
+        services.AddSingleton<ITool, EditFileTool>();
         services.AddSingleton<ToolRegistry>();
         services.AddSingleton<ToolExecutor>();
 

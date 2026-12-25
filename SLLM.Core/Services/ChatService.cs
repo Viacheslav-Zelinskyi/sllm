@@ -21,7 +21,12 @@ public class ChatService
     private readonly ToolExecutor _toolExecutor;
 
     private static readonly IReadOnlySet<string> AllowedTools =
-        new HashSet<string>(StringComparer.Ordinal) { ReadFileTool.ToolName, CreateFileTool.ToolName };
+        new HashSet<string>(StringComparer.Ordinal)
+        {
+            ReadFileTool.ToolName,
+            CreateFileTool.ToolName,
+            EditFileTool.ToolName
+        };
 
     public ChatService(
         ModelManager modelManager,
@@ -40,17 +45,16 @@ public class ChatService
     public async IAsyncEnumerable<LlmEvent> SendMessageAsync(Guid sessionId,
         string prompt,
         GenerationOptions? options = null,
-        [EnumeratorCancellation]
-        CancellationToken cancellationToken = default,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default,
         Action<string, bool?>? toolStatus = null,
         Action<ExecutionEvent>? observeExecution = null)
     {
         var client = _modelManager.ActiveClient
-            ?? throw new InvalidOperationException(
-                "No active model selected.");
+                     ?? throw new InvalidOperationException(
+                         "No active model selected.");
 
         var session = _sessionManager.GetSession(sessionId)
-            ?? throw new KeyNotFoundException("Session not found.");
+                      ?? throw new KeyNotFoundException("Session not found.");
         var userMessage = _sessionManager.AddMessage(
             sessionId,
             Models.MessageRole.User,
@@ -66,11 +70,11 @@ public class ChatService
         {
             observeExecution?.Invoke(new TurnStartedEvent(sessionId, userMessage.Id));
             await foreach (var llmEvent in GenerateAsync(
-                client,
-                session,
-                messages,
-                options,
-                cancellationToken, toolStatus, observeExecution))
+                               client,
+                               session,
+                               messages,
+                               options,
+                               cancellationToken, toolStatus, observeExecution))
             {
                 switch (llmEvent)
                 {

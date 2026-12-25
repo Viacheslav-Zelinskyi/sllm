@@ -49,7 +49,7 @@ public sealed class OpenAiResponsesClient : IToolCallingClient
         IReadOnlyList<ChatMessage> messages,
         GenerationOptions? options = null,
         CancellationToken cancellationToken = default) =>
-        GenerateAsync(messages, options, null, null, cancellationToken);
+        GenerateAsync(messages, options, [], null, cancellationToken);
 
     IAsyncEnumerable<LlmEvent> IToolCallingClient.GetAnswerWithToolsAsync(
         IReadOnlyList<ChatMessage> messages,

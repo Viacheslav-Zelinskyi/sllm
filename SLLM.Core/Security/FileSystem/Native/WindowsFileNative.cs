@@ -37,120 +37,22 @@ internal static class WindowsFileNative
         SafeFileHandle parent,
         string segment)
     {
-        ValidateSegment(segment);
-
-        IntPtr nameBuffer = IntPtr.Zero;
-        IntPtr unicodeStringBuffer = IntPtr.Zero;
-
-        bool parentReferenced = false;
-
-        try
-        {
-            parent.DangerousAddRef(
-                ref parentReferenced);
-
-            nameBuffer =
-                Marshal.StringToHGlobalUni(segment);
-
-            ushort byteLength = checked(
-                (ushort)(segment.Length * sizeof(char)));
-
-            var unicodeString = new UnicodeString
-            {
-                Length = byteLength,
-
-                MaximumLength = checked(
-                    (ushort)(byteLength + sizeof(char))),
-
-                Buffer = nameBuffer
-            };
-
-            unicodeStringBuffer =
-                Marshal.AllocHGlobal(
-                    Marshal.SizeOf<UnicodeString>());
-
-            Marshal.StructureToPtr(
-                unicodeString,
-                unicodeStringBuffer,
-                false);
-
-            var attributes = new ObjectAttributes
-            {
-                Length = (uint)Marshal.SizeOf<
-                    ObjectAttributes>(),
-
-                RootDirectory =
-                    parent.DangerousGetHandle(),
-
-                ObjectName = unicodeStringBuffer,
-
-                Attributes = 0,
-
-                SecurityDescriptor = IntPtr.Zero,
-
-                SecurityQualityOfService = IntPtr.Zero
-            };
-
-            int status = NtCreateFile(
-                out IntPtr rawHandle,
-                NativeFileAccess.FileReadData |
-                NativeFileAccess.FileReadAttributes |
-                NativeFileAccess.Synchronize,
-                ref attributes,
-                out _,
-                IntPtr.Zero,
-                NativeFileAttributes.None,
-                NativeFileShare.Read,
-                NtCreateDisposition.FileOpen,
-                NtCreateOptions.FileSynchronousIoNonAlert |
-                NtCreateOptions.FileOpenReparsePoint,
-                IntPtr.Zero,
-                0);
-
-            if (status < 0)
-            {
-                uint error =
-                    RtlNtStatusToDosError(status);
-
-                throw new IOException(
-                    $"Failed to open '{segment}'. " +
-                    $"NTSTATUS: 0x{status:X8}",
-                    new Win32Exception(
-                        unchecked((int)error)));
-            }
-
-            var handle = new SafeFileHandle(
-                rawHandle,
-                ownsHandle: true);
-
-            if (handle.IsInvalid)
-            {
-                handle.Dispose();
-
-                throw new IOException(
-                    "Invalid file handle returned.");
-            }
-
-            return handle;
-        }
-        finally
-        {
-            if (unicodeStringBuffer != IntPtr.Zero)
-            {
-                Marshal.FreeHGlobal(
-                    unicodeStringBuffer);
-            }
-
-            if (nameBuffer != IntPtr.Zero)
-            {
-                Marshal.FreeHGlobal(nameBuffer);
-            }
-
-            if (parentReferenced)
-            {
-                parent.DangerousRelease();
-            }
-        }
+        return OpenRelativeCore(
+            parent,
+            segment,
+            desiredAccess:
+            NativeFileAccess.FileReadData |
+            NativeFileAccess.FileReadAttributes |
+            NativeFileAccess.Synchronize,
+            fileAttributes:
+            NativeFileAttributes.None,
+            shareAccess:
+            NativeFileShare.Read,
+            disposition:
+            NtCreateDisposition.FileOpen,
+            options:
+            NtCreateOptions.FileSynchronousIoNonAlert |
+            NtCreateOptions.FileOpenReparsePoint);
     }
 
     public static FileSystemEntryInfo InspectHandle(
@@ -187,22 +89,78 @@ internal static class WindowsFileNative
             HardLinkCount: info.NumberOfLinks);
     }
 
-    public static SafeFileHandle CreateFile(SafeFileHandle parent,
+    public static SafeFileHandle CreateFile(
+        SafeFileHandle parent,
         string segment)
+    {
+        return OpenRelativeCore(
+            parent,
+            segment,
+            desiredAccess:
+            NativeFileAccess.FileWriteData |
+            NativeFileAccess.FileReadAttributes |
+            NativeFileAccess.Synchronize,
+            fileAttributes:
+            NativeFileAttributes.Normal,
+            shareAccess:
+            NativeFileShare.None,
+            disposition:
+            NtCreateDisposition.FileCreate,
+            options:
+            NtCreateOptions.FileNonDirectoryFile |
+            NtCreateOptions.FileSynchronousIoNonAlert |
+            NtCreateOptions.FileOpenReparsePoint);
+    }
+    
+    public static SafeFileHandle OpenForEdit(
+        SafeFileHandle parent,
+        string segment)
+    {
+        return OpenRelativeCore(
+            parent,
+            segment,
+            desiredAccess:
+            NativeFileAccess.FileReadData |
+            NativeFileAccess.FileWriteData |
+            NativeFileAccess.FileReadAttributes |
+            NativeFileAccess.Synchronize,
+            fileAttributes:
+            NativeFileAttributes.None,
+            shareAccess:
+            NativeFileShare.None,
+            disposition:
+            NtCreateDisposition.FileOpen,
+            options:
+            NtCreateOptions.FileNonDirectoryFile |
+            NtCreateOptions.FileSynchronousIoNonAlert |
+            NtCreateOptions.FileOpenReparsePoint);
+    }
+
+    private static SafeFileHandle OpenRelativeCore(
+        SafeFileHandle parent,
+        string segment,
+        NativeFileAccess desiredAccess,
+        NativeFileAttributes fileAttributes,
+        NativeFileShare shareAccess,
+        NtCreateDisposition disposition,
+        NtCreateOptions options)
     {
         ValidateSegment(segment);
 
-        bool parentReferenced = false;
         IntPtr nameBuffer = IntPtr.Zero;
         IntPtr unicodeStringBuffer = IntPtr.Zero;
+
+        bool parentReferenced = false;
 
         try
         {
             parent.DangerousAddRef(ref parentReferenced);
 
             nameBuffer = Marshal.StringToHGlobalUni(segment);
+
             ushort byteLength = checked(
                 (ushort)(segment.Length * sizeof(char)));
+
             var unicodeString = new UnicodeString
             {
                 Length = byteLength,
@@ -221,48 +179,35 @@ internal static class WindowsFileNative
 
             var attributes = new ObjectAttributes
             {
-                Length = (uint)Marshal.SizeOf<
-                    ObjectAttributes>(),
-
-                RootDirectory =
-                    parent.DangerousGetHandle(),
-
+                Length = (uint)Marshal.SizeOf<ObjectAttributes>(),
+                RootDirectory = parent.DangerousGetHandle(),
                 ObjectName = unicodeStringBuffer,
-
                 Attributes = 0,
-
                 SecurityDescriptor = IntPtr.Zero,
-
                 SecurityQualityOfService = IntPtr.Zero
             };
 
-            var status = NtCreateFile(
+            int status = NtCreateFile(
                 out IntPtr rawHandle,
-                NativeFileAccess.FileWriteData |
-                NativeFileAccess.FileReadAttributes |
-                NativeFileAccess.Synchronize,
+                desiredAccess,
                 ref attributes,
                 out _,
                 IntPtr.Zero,
-                NativeFileAttributes.Normal,
-                NativeFileShare.None,
-                NtCreateDisposition.FileCreate,
-                NtCreateOptions.FileNonDirectoryFile |
-                NtCreateOptions.FileSynchronousIoNonAlert |
-                NtCreateOptions.FileOpenReparsePoint,
+                fileAttributes,
+                shareAccess,
+                disposition,
+                options,
                 IntPtr.Zero,
-                0
-            );
+                0);
 
             if (status < 0)
             {
                 uint error = RtlNtStatusToDosError(status);
 
                 throw new IOException(
-                    $"Failed to create '{segment}'. " +
+                    $"File operation '{disposition}' failed. " +
                     $"NTSTATUS: 0x{status:X8}",
-                    new Win32Exception(
-                        unchecked((int)error)));
+                    new Win32Exception(unchecked((int)error)));
             }
 
             var handle = new SafeFileHandle(
@@ -282,19 +227,13 @@ internal static class WindowsFileNative
         finally
         {
             if (unicodeStringBuffer != IntPtr.Zero)
-            {
                 Marshal.FreeHGlobal(unicodeStringBuffer);
-            }
 
             if (nameBuffer != IntPtr.Zero)
-            {
                 Marshal.FreeHGlobal(nameBuffer);
-            }
 
             if (parentReferenced)
-            {
                 parent.DangerousRelease();
-            }
         }
     }
 
